@@ -14,6 +14,8 @@ const SNAPSHOT = {
   winStart: Date.parse('2026-10-29T10:10:00Z'),
   winBuckets: [9, 8, ...Array(28).fill(0)],
   cal: 294_000,
+  limitKind: 'five_hour',
+  day: null,
   agents: 2,
   // Эта сессия молчит 70 минут: кэш остыл
   self: { id: '14815d4b', lastTs: NOW - 70 * 60_000, ctx: 356_000 },
@@ -686,7 +688,8 @@ test('кнопки Статус, Итог, Проверка и Новый лис
   expect(await ui.find({ key: 'sheet' })).toBeUndefined()
   await ui.unmount()
   await $.command.run({ command: 'new-sheet', args: '' } as never)
-  for (let i = 0; i < 20 && !sent.length; i++) await $.clock.now()
+  // Команда не ждёт отправки: даём ей дойти. У тестового $ часов больше нет, уступаем очередь
+  for (let i = 0; i < 200 && !sent.length; i++) await Promise.resolve()
   expect(sent[0]?.text).toContain('PROJECT_MEMORY.md')
 })
 
@@ -935,4 +938,152 @@ test('средняя ширина: одна колонка, картинки п�
     expect((await other.findAll({ type: 'Button' })).length).toBeGreaterThan(0)
     await other.unmount()
   }
+})
+
+// Тариф без 5-часового лимита: приложение присылает только недельный, сборщик считает проценты от недели
+const WEEK_RESET = '2026-11-01T03:00:00Z'
+const USAGE_WEEK = { ...USAGE, rateLimits: [{ kind: 'seven_day', percentUsed: 82, resetsAt: WEEK_RESET }] }
+const WEEKLY = {
+  ...SNAPSHOT,
+  limitKind: 'seven_day',
+  cal: 5_500_000,
+  day: { pct: 19, budget: 30 },
+  todayPct: 19,
+  rate30Pct: 0.4,
+  hours: [0, 0, 0, 0, 0, 0, 0, 0, 2.4, 3.1, 1.2, 0, 0, 0.5, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0],
+  winStart: null,
+  winBuckets: [],
+  sessions: SNAPSHOT.sessions.map(r => (r.coldPct === null ? r : { ...r, coldPct: 0.044 })),
+  top: [{ title: 'Тестовый проект А', pct: 7.3 }],
+}
+// Отвечает сводкой и запоминает, с чем запускали сборщик
+const answerWeekly = (snapshot: Record<string, unknown>, calls: string[][]) => (_: unknown, e: unknown) => {
+  const argv = (e as { argv?: string[] }).argv ?? []
+  if (argv.some(a => String(a).includes('netcheck'))) return answerNet(_, e)
+  if (argv.some(a => String(a).includes('collect.py'))) calls.push(argv.slice(argv.findIndex(a => String(a).includes('collect.py')) + 1))
+  return { value: { exitCode: 0, stdout: JSON.stringify(snapshot), stderr: '', isStdoutTruncated: false, isStderrTruncated: false } }
+}
+
+test('тариф без 5-часового лимита: кольцо Сегодня с бюджетом дня, блока 5 часов нет, проценты от недели', async ($, on) => {
+  mock.clock(on, { now: NOW })
+  mock.env(on, { LANG: 'ru_RU.UTF-8' })
+  mock.store(on)
+  on('ui.open', () => ({ value: { isPlaced: true } }))
+  on('session.id', () => ({ value: 'test-session' }))
+  on('session.usage', () => ({ value: USAGE_WEEK }))
+  on('ui.toast', () => ({ value: undefined }))
+  const calls: string[][] = []
+  on('process.run', answerWeekly(WEEKLY, calls))
+  await $.command.run({ command: 'pult', args: '' } as never)
+  // Начала 5-часового окна и его процента нет: по ним сборщик понимает, что считать от недели
+  expect(calls[0]).toEqual(['', '', 'test-session', '82', WEEK_RESET])
+
+  const ui = await $.ui.mount({ ...PANE, surface: 'desktop' })
+  const all = await charts(ui)
+  const gauges = all[0]
+  expect(gauges?.alt).toBe('Сегодня 19% недели из 30%, неделя 82%, контекст 36%')
+  expect(gauges?.source).toContain('>СЕГОДНЯ</text>')
+  expect(gauges?.source).toContain('>из 30%</text>')
+  // В бюджете: кольцо обычного цвета, цветом тревоги только контекст 356K
+  expect(gauges?.source.split('stroke="#E8A26B"').length).toBe(2)
+  expect(all.some(c => /пятичас|об окне/i.test(c.alt))).toBe(false)
+  const hours = all.find(c => c.alt.startsWith('Сегодня 19% недельного'))
+  expect(hours?.alt).toBe('Сегодня 19% недельного лимита, по часам')
+  expect(hours?.source).toContain('19% недели за день')
+  expect(hours?.source).not.toContain('норма')
+  expect(all.find(c => c.alt.startsWith('Модели'))?.source).toContain('>7,3%</text>')
+  const cold = all.find(c => c.alt.startsWith('Тестовый проект В'))
+  // Доля недели мелкая: сотые, а не ноль
+  expect(cold?.source).toContain('❄ 0,04%')
+  expect((await ui.find({ type: 'Text', text: /Обновлено/ }))?.text).toBe('Обновлено 13:30 · 1% недели ≈ 5,5 млн ед.')
+
+  // В настройке блок 5 часов остаётся и говорит, почему он скрыт
+  await ui.press({ key: 'arrange' })
+  expect((await charts(ui)).some(c => c.alt === 'Пятичасового лимита на тарифе нет')).toBe(true)
+  await ui.press({ key: 'arrange-done' })
+  expect((await charts(ui)).some(c => c.alt === 'Пятичасового лимита на тарифе нет')).toBe(false)
+  await ui.unmount()
+})
+
+test('тариф без 5-часового лимита: бюджет дня превышен, широкая панель без блока 5 часов, полоса над вводом', async ($, on) => {
+  mock.clock(on, { now: NOW })
+  mock.env(on, { LANG: 'ru_RU.UTF-8' })
+  mock.store(on)
+  on('ui.open', () => ({ value: { isPlaced: true } }))
+  on('session.id', () => ({ value: 'test-session' }))
+  on('session.usage', () => ({ value: USAGE_WEEK }))
+  on('ui.toast', () => ({ value: undefined }))
+  on('process.run', answerWeekly({ ...WEEKLY, day: { pct: 35, budget: 30 } }, []))
+  await $.command.run({ command: 'pult', args: '' } as never)
+
+  const ui = await $.ui.mount({ ...wide(90), surface: 'desktop' })
+  const gauges = (await sources(ui)).find(c => c.alt.startsWith('Сегодня'))
+  expect(gauges?.alt).toBe('Сегодня 35% недели из 30%, неделя 82%, контекст 36%; Интернет, 127 Мбит/с')
+  // Бюджет превышен: цветом тревоги и кольцо дня, и контекст
+  expect(gauges?.source.split('stroke="#E8A26B"').length).toBe(3)
+  const columns = [...((await blocksIn(ui, 'col-2-0')) ?? []), ...((await blocksIn(ui, 'col-2-1')) ?? [])]
+  expect(columns.sort()).toEqual(['hours', 'sessions', 'spend', 'week'])
+  await ui.unmount()
+
+  // Полоса об остывшем кэше считает в процентах недели
+  const BAND = {
+    plugin: 'session-pult',
+    component: 'AbovePrompt',
+    props: { hasSurvey: false, isWorking: false, maxRows: 10, bodyColumns: 100, scroll: { offset: 0, bodyRows: 10 } },
+  } as const
+  const band = await $.ui.mount({ ...BAND, surface: 'desktop' } as never)
+  expect((await band.find({ type: 'Text', text: /кэш остыл/ }))?.text).toContain('около 0,1% недели')
+  await band.unmount()
+})
+
+test('лимиты берутся самые свежие из всех сессий: простаивающая сессия не показывает старое', async ($, on) => {
+  mock.clock(on, { now: NOW })
+  mock.env(on, { LANG: 'ru_RU.UTF-8' })
+  // Своё хранилище, чтобы видеть, что пульт туда пишет. Другая сессия минуту назад получила ответ: неделя 82%
+  const saved: Record<string, unknown> = {
+    rates: { at: NOW - 60_000, rateLimits: [{ kind: 'seven_day', percentUsed: 82, resetsAt: WEEK_RESET }] },
+  }
+  on('store.get', (_, e) => ({ value: saved[e.key] }))
+  on('store.set', (_, e) => {
+    saved[e.key] = e.value
+    return { value: { isSet: true, version: 1 } }
+  })
+  on('ui.open', () => ({ value: { isPlaced: true } }))
+  on('session.id', () => ({ value: 'test-session' }))
+  // Эта сессия давно молчит: у неё своё старое показание 56%
+  type Window = { kind: string; percentUsed: number; resetsAt?: string }
+  let own: Window[] = [{ kind: 'seven_day', percentUsed: 56, resetsAt: WEEK_RESET }]
+  on('session.usage', () => ({ value: { ...USAGE, rateLimits: own } }))
+  on('ui.toast', () => ({ value: undefined }))
+  // Под плагинами движок отвечает на замер списком того, что изменилось
+  on('session.measure', (_, e) => ({ changed: e.changed }))
+  const calls: string[][] = []
+  on('process.run', answerWeekly(WEEKLY, calls))
+  const measure = (rateLimits: Window[], changed: string[]) =>
+    $.session.measure({ startedAt: NOW - 3_600_000, context: USAGE.context, rateLimits, changed } as never)
+  const ratesNow = () => (saved.rates as { rateLimits: { percentUsed: number }[] }).rateLimits.map(r => r.percentUsed)
+
+  await $.command.run({ command: 'pult', args: '' } as never)
+  expect(calls.at(-1)?.[3]).toBe('82')
+  const ui = await $.ui.mount({ ...PANE, surface: 'desktop' })
+  expect((await charts(ui))[0]?.alt).toContain('неделя 82%')
+  await ui.unmount()
+
+  // Ответ модели в этой сессии: её показание становится общим, и она сама показывает его
+  own = [{ kind: 'seven_day', percentUsed: 85, resetsAt: WEEK_RESET }]
+  await measure(own, ['rateLimits'])
+  expect(ratesNow()).toEqual([85])
+  await $.command.run({ command: 'pult', args: '' } as never)
+  expect(calls.at(-1)?.[3]).toBe('85')
+
+  // Тариф с 5-часовым лимитом: доли пункта тоже доходят до общего показания, без отставания и мигания
+  own = [{ kind: 'five_hour', percentUsed: 5.9, resetsAt: '2026-10-29T15:10:00Z' }, { kind: 'seven_day', percentUsed: 72, resetsAt: WEEK_RESET }]
+  await measure(own, ['context'])
+  expect(ratesNow()).toEqual([5.9, 72])
+  await $.command.run({ command: 'pult', args: '' } as never)
+  expect(calls.at(-1)?.slice(1, 4)).toEqual(['5.9', 'test-session', '72'])
+
+  // Замер без окон лимитов (до первого показания) общее не стирает
+  await measure([], ['rateLimits'])
+  expect(ratesNow()).toEqual([5.9, 72])
 })

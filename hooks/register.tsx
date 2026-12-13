@@ -1,7 +1,7 @@
 import { atom, read, update } from 'claude-code'
 import type { EngineInterface, Register, Timer } from 'claude-code'
 
-import type { BlockId, LangId, Layout, Limits, Net, Row, RowState, Snapshot, StyleId } from '../types'
+import type { BlockId, LangId, Layout, Limits, Net, Rates, Row, RowState, Snapshot, StyleId } from '../types'
 
 const PANE = 'session-pult'
 // Язык панели: обе подписи стоят прямо в месте вывода, чтобы не расходились
@@ -23,7 +23,7 @@ const noPython = () =>
   )
 
 // Сменить тег, если поменялись поля: старое значение из прошлой версии будет отклонено
-const snap = atom({ plugin: 'session-pult', key: 'snap' } as const, null, { shape: 'snap-5' })
+const snap = atom({ plugin: 'session-pult', key: 'snap' } as const, null, { shape: 'snap-6' })
 const limits = atom({ plugin: 'session-pult', key: 'limits' } as const, null, { shape: 'limits-1' })
 const error = atom({ plugin: 'session-pult', key: 'error' } as const, null, { shape: 'error-1' })
 const compacting = atom({ plugin: 'session-pult', key: 'compacting' } as const, false, { shape: 'compacting-1' })
@@ -318,6 +318,14 @@ const METAL = 'url(#metal)'
 const num = (n: number, digits = 1) => n.toFixed(digits).replace('.', t(',', '.'))
 const thousands = (n: number) => t(`${Math.round(n / 1000)} тыс.`, `${Math.round(n / 1000)}k`)
 const kilo = (n: number) => `${Math.round(n / 1000)}K`
+// Доли недели в тысячи раз мельче долей 5 часов: у мелких больше знаков, иначе вышли бы нули
+const share = (v: number, isWeek: boolean, whole = 1) => num(v, isWeek ? (v < 0.1 ? 2 : v < 10 ? 1 : 0) : whole)
+const bigUnits = (n: number) => (n >= 1_000_000 ? t(`${num(n / 1_000_000)} млн`, `${num(n / 1_000_000)}M`) : thousands(n))
+// Недельный лимит пришёл, а 5-часового нет: на тарифе его сняли (Ultra после проверки)
+const noFive = (lim: Limits | null) =>
+  !!lim && !lim.rateLimits.some(r => r.kind === 'five_hour') && lim.rateLimits.some(r => r.kind === 'seven_day')
+// Проценты сводки от недельного лимита, а не от 5-часового
+const perWeek = (s: Snapshot | null) => s?.limitKind === 'seven_day'
 const clamp = (n: number, lo: number, hi: number) => Math.max(lo, Math.min(hi, n))
 const esc = (s: string) => s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;')
 const cut = (s: string, n: number) => esc(s.length > n ? `${s.slice(0, n - 1)}…` : s)
@@ -396,8 +404,11 @@ function ring(cx: number, pct: number, stroke: string, value: string, label: str
 }
 
 // Кольца лимитов; в широкой панели четвёртой шкалой скорость интернета (withNet)
-function gaugesSvg(lim: Limits | null, tz: number, withNet = false, n: Net | null = null) {
+function gaugesSvg(lim: Limits | null, s: Snapshot | null, tz: number, withNet = false, n: Net | null = null) {
   const five = lim?.rateLimits.find(r => r.kind === 'five_hour')
+  // Без 5-часового лимита первое кольцо показывает, сколько недели ушло сегодня из бюджета дня
+  const day = noFive(lim) ? (perWeek(s) ? s?.day ?? null : null) : undefined
+  const dayShare = day ? (day.pct / Math.max(day.budget, 0.1)) * 100 : 0
   const week = lim?.rateLimits.find(r => r.kind === 'seven_day')
   const ctx = lim?.context
   // Кольца по ширине карточки, но не дальше 170 точек друг от друга: в широкой полосе они собраны к центру
@@ -405,11 +416,18 @@ function gaugesSvg(lim: Limits | null, tz: number, withNet = false, n: Net | nul
   const span = Math.min(W - 96, (count - 1) * 170)
   const at = (i: number) => Math.round(48 + (W - 96 - span) / 2 + (i * span) / (count - 1))
   const speed = netInfo(n)
+  const first =
+    day !== undefined
+      ? day
+        ? ring(at(0), dayShare, dayShare > 100 ? C.alarm : paint(Math.min(dayShare, 84), 'url(#ring)'), `${Math.round(day.pct)}%`, t('Сегодня', 'Today'),
+            t(`из ${Math.round(day.budget)}%`, `of ${Math.round(day.budget)}%`))
+        : ring(at(0), 0, C.muted, '—', t('Сегодня', 'Today'), '')
+      : five
+        ? ring(at(0), five.percentUsed, paint(five.percentUsed, 'url(#ring)'), `${Math.round(five.percentUsed)}%`, t('5 часов', '5 hours'),
+            five.resetsAt ? t(`сброс ${clock(Date.parse(five.resetsAt), tz)}`, `resets ${clock(Date.parse(five.resetsAt), tz)}`) : '')
+        : ring(at(0), 0, C.muted, '—', t('5 часов', '5 hours'), t('после ответа', 'after a reply'))
   const body =
-    (five
-      ? ring(at(0), five.percentUsed, paint(five.percentUsed, 'url(#ring)'), `${Math.round(five.percentUsed)}%`, t('5 часов', '5 hours'),
-          five.resetsAt ? t(`сброс ${clock(Date.parse(five.resetsAt), tz)}`, `resets ${clock(Date.parse(five.resetsAt), tz)}`) : '')
-      : ring(at(0), 0, C.muted, '—', t('5 часов', '5 hours'), t('после ответа', 'after a reply'))) +
+    first +
     (week
       ? ring(at(1), week.percentUsed, paint(week.percentUsed, 'url(#ring)'), `${Math.round(week.percentUsed)}%`, t('Неделя', 'Week'),
           week.resetsAt ? t(`сброс ${dayClock(Date.parse(week.resetsAt), tz)}`, `resets ${dayClock(Date.parse(week.resetsAt), tz)}`) : '')
@@ -420,8 +438,12 @@ function gaugesSvg(lim: Limits | null, tz: number, withNet = false, n: Net | nul
     (withNet ? ring(at(3), speed.pos * 100, speed.stroke, speed.mbit === null ? '—' : String(Math.round(speed.mbit)), speed.name, t('Мбит/с', 'Mbit/s')) : '')
   const fivePct = five ? Math.round(five.percentUsed) : '?'
   const weekPct = week ? Math.round(week.percentUsed) : '?'
+  const todayPct = day ? Math.round(day.pct) : '?'
+  const budget = day ? Math.round(day.budget) : '?'
   const alt =
-    t(`Лимит 5 часов ${fivePct}%, неделя ${weekPct}%, контекст ${ctx?.percent ?? '?'}%`, `5-hour limit ${fivePct}%, week ${weekPct}%, context ${ctx?.percent ?? '?'}%`) +
+    (day !== undefined
+      ? t(`Сегодня ${todayPct}% недели из ${budget}%, неделя ${weekPct}%, контекст ${ctx?.percent ?? '?'}%`, `Today ${todayPct}% of the week, budget ${budget}%, week ${weekPct}%, context ${ctx?.percent ?? '?'}%`)
+      : t(`Лимит 5 часов ${fivePct}%, неделя ${weekPct}%, контекст ${ctx?.percent ?? '?'}%`, `5-hour limit ${fivePct}%, week ${weekPct}%, context ${ctx?.percent ?? '?'}%`)) +
     (withNet ? `; ${speed.alt}` : '')
   return { source: svg(114, body, 'glow'), alt }
 }
@@ -429,6 +451,9 @@ function gaugesSvg(lim: Limits | null, tz: number, withNet = false, n: Net | nul
 function forecastSvg(s: Snapshot | null, lim: Limits | null, now: number, tz: number) {
   const five = lim?.rateLimits.find(r => r.kind === 'five_hour')
   const head = `<text x="0" y="12" class="h">${cap(t('5-часовое окно', '5-hour window'))}</text>`
+  if (noFive(lim)) {
+    return { source: svg(34, `${head}<text x="0" y="31" class="m">${t('на вашем тарифе этого лимита нет, блок скрыт', 'your plan has no such limit, the block is hidden')}</text>`), alt: t('Пятичасового лимита на тарифе нет', 'No 5-hour limit on this plan') }
+  }
   if (!s || !five || !s.winStart) {
     return { source: svg(34, `${head}<text x="0" y="31" class="m">${t('нет данных об окне, появятся после ответа модели', 'no window data yet, it appears after a model reply')}</text>`), alt: t('Нет данных об окне', 'No window data') }
   }
@@ -529,7 +554,7 @@ function sessionsHeadSvg(s: Snapshot) {
 }
 
 // Строка сессии. Статус показывает цвет строки, справа прямоугольник со знаком Enter; без ссылки статус подписан
-function sessionRowSvg(r: Row) {
+function sessionRowSvg(r: Row, isWeek = false) {
   const rowW = C.flat ? W : OUT_W
   const h = 44
   const color = C.status[stateOf(r)]
@@ -546,9 +571,9 @@ function sessionRowSvg(r: Row) {
   // До остывания видно и сколько осталось, и во что обойдётся опоздание
   const cold =
     r.coldInMin !== null
-      ? t(`❄ ${r.coldInMin} мин · ${num(r.coldPct ?? 0)}%`, `❄ ${r.coldInMin} min · ${num(r.coldPct ?? 0)}%`)
+      ? t(`❄ ${r.coldInMin} мин · ${share(r.coldPct ?? 0, isWeek)}%`, `❄ ${r.coldInMin} min · ${share(r.coldPct ?? 0, isWeek)}%`)
       : r.coldPct !== null
-        ? `❄ ${num(r.coldPct)}%`
+        ? `❄ ${share(r.coldPct, isWeek)}%`
         : null
   const tail = cold ?? (r.agents ? t(`агентов ${r.agents}`, `agents ${r.agents}`) : since)
   const tailColor = r.urgent ? C.alarm : cold ? C.cold : r.agents ? C.ctx : undefined
@@ -576,7 +601,9 @@ function sessionRowSvg(r: Row) {
     (tail ? `<text x="${r.link ? keyX - 8 : rowW - 8}" y="36" text-anchor="end" class="m"${tailColor ? ` style="fill:${tailColor}"` : ''}>${tail}</text>` : '')
   const coldAlt =
     r.coldInMin !== null
-      ? t(`, кэш остынет через ${r.coldInMin} мин, потом ответ обойдётся в ${num(r.coldPct ?? 0)}% лимита`, `, cache cools in ${r.coldInMin} min, then a reply costs ${num(r.coldPct ?? 0)}% of the limit`)
+      ? isWeek
+        ? t(`, кэш остынет через ${r.coldInMin} мин, потом ответ обойдётся в ${share(r.coldPct ?? 0, true)}% недельного лимита`, `, cache cools in ${r.coldInMin} min, then a reply costs ${share(r.coldPct ?? 0, true)}% of the weekly limit`)
+        : t(`, кэш остынет через ${r.coldInMin} мин, потом ответ обойдётся в ${num(r.coldPct ?? 0)}% лимита`, `, cache cools in ${r.coldInMin} min, then a reply costs ${num(r.coldPct ?? 0)}% of the limit`)
       : ''
   const alt = `${r.title}: ${label}${since ? `, ${since}` : ''}, ${t('контекст', 'context')} ${thousands(r.ctx)}${coldAlt}`
   return { source: doc(rowW, h, body), alt }
@@ -668,16 +695,19 @@ function hoursSvg(s: Snapshot, now: number, tz: number) {
   const step = (W - x0 - 2) / 24
   const yTop = 28
   const yBot = 78
-  const max = Math.max(25, ...s.hours)
+  const isWeek = perWeek(s)
+  // Норма 20% в час есть только у 5-часового лимита; у недели час берёт единицы процентов
+  const max = Math.max(isWeek ? 2 : 25, ...s.hours)
+  const unit = isWeek ? t('недели', 'of the week') : t('лимита', 'of the limit')
   const y = (v: number) => yBot - (v / max) * (yBot - yTop)
   const hourNow = new Date(now + tz * 60_000).getUTCHours()
   let bars = ''
   s.hours.forEach((v, h) => {
     const bx = x0 + h * step + 2
-    const color = v >= 20 ? C.alarm : !C.flat ? 'url(#bar)' : v >= 10 ? C.warn : C.good
+    const color = !isWeek && v >= 20 ? C.alarm : !C.flat ? 'url(#bar)' : !isWeek && v >= 10 ? C.warn : C.good
     bars +=
       v > 0
-        ? `<rect x="${bx.toFixed(1)}" y="${y(v).toFixed(1)}" width="${(step - 4).toFixed(1)}" height="${(yBot - y(v)).toFixed(1)}" rx="2" fill="${color}"><title>${String(h).padStart(2, '0')}:00, ${num(v)}% ${t('лимита', 'of the limit')}</title></rect>`
+        ? `<rect x="${bx.toFixed(1)}" y="${y(v).toFixed(1)}" width="${(step - 4).toFixed(1)}" height="${(yBot - y(v)).toFixed(1)}" rx="2" fill="${color}"><title>${String(h).padStart(2, '0')}:00, ${share(v, isWeek)}% ${unit}</title></rect>`
         : `<rect x="${bx.toFixed(1)}" y="${yBot - 2}" width="${(step - 4).toFixed(1)}" height="2" class="trf"/>`
     if (h === hourNow) bars += `<circle cx="${(bx + (step - 4) / 2).toFixed(1)}" cy="${yBot + 6}" r="2.2" fill="${C.hi}"/>`
   })
@@ -686,12 +716,17 @@ function hoursSvg(s: Snapshot, now: number, tz: number) {
     .join('')
   const body =
     `<text x="0" y="12" class="h">${cap(t('Сегодня по часам', 'Today by hour'))}</text>` +
-    `<text x="${W}" y="12" text-anchor="end" class="m">${t(`${num(s.todayPct, 0)}% лимита за день`, `${num(s.todayPct, 0)}% of the limit today`)}</text>` +
-    `<line x1="${x0}" y1="${y(20).toFixed(1)}" x2="${W - 2}" y2="${y(20).toFixed(1)}" stroke="${C.alarm}" stroke-dasharray="4 3" stroke-opacity=".6"/>` +
-    `<text x="${W - 2}" y="${(y(20) - 3).toFixed(1)}" text-anchor="end" class="m">${t('норма 20%/ч', 'norm 20%/h')}</text>` +
+    `<text x="${W}" y="12" text-anchor="end" class="m">${t(`${share(s.todayPct, isWeek, 0)}% ${unit} за день`, `${share(s.todayPct, isWeek, 0)}% ${unit} today`)}</text>` +
+    (isWeek
+      ? ''
+      : `<line x1="${x0}" y1="${y(20).toFixed(1)}" x2="${W - 2}" y2="${y(20).toFixed(1)}" stroke="${C.alarm}" stroke-dasharray="4 3" stroke-opacity=".6"/>` +
+        `<text x="${W - 2}" y="${(y(20) - 3).toFixed(1)}" text-anchor="end" class="m">${t('норма 20%/ч', 'norm 20%/h')}</text>`) +
     bars +
     labels
-  return { source: svg(100, body), alt: t(`Сегодня ${num(s.todayPct, 0)}% пятичасового лимита, по часам`, `Today ${num(s.todayPct, 0)}% of the 5-hour limit, by hour`) }
+  const alt = isWeek
+    ? t(`Сегодня ${share(s.todayPct, true, 0)}% недельного лимита, по часам`, `Today ${share(s.todayPct, true, 0)}% of the weekly limit, by hour`)
+    : t(`Сегодня ${num(s.todayPct, 0)}% пятичасового лимита, по часам`, `Today ${num(s.todayPct, 0)}% of the 5-hour limit, by hour`)
+  return { source: svg(100, body), alt }
 }
 
 function spendSvg(s: Snapshot) {
@@ -725,7 +760,7 @@ function spendSvg(s: Snapshot) {
       `<text x="0" y="${y0 + 9}" class="l">${cut(t.title, 22 + Math.max(0, Math.floor((barX - 150) / 7)))}</text>` +
       `<rect x="${barX}" y="${y0 + 3}" width="104" height="5" rx="2.5" class="trf"/>` +
       `<rect x="${barX}" y="${y0 + 3}" width="${Math.max(3, w).toFixed(1)}" height="5" rx="2.5" fill="${paint(Math.min(100, t.pct * 1.5), 'url(#fillh)')}"/>` +
-      `<text x="${W}" y="${y0 + 10}" text-anchor="end" class="t" style="fill:${C.flat ? C.ctx : C.hi}">${num(t.pct, 0)}%</text>`
+      `<text x="${W}" y="${y0 + 10}" text-anchor="end" class="t" style="fill:${C.flat ? C.ctx : C.hi}">${share(t.pct, perWeek(s), 0)}%</text>`
   })
   const body =
     `<text x="0" y="12" class="h">${cap(t('Модели и лидеры расхода', 'Models and top spenders'))}</text>` +
@@ -775,10 +810,22 @@ let tick: Timer | undefined
 let busy = false
 let netBusy = false
 
+// Окна лимитов, что пришли с последним замером в любой сессии. У каждой сессии своё показание,
+// и у простаивающей оно старое: её панель записала бы в историю недели заниженный процент
+async function sharedRates($: EngineInterface) {
+  const saved = (await $.store.get('rates').catch(() => undefined)) as Rates | undefined
+  return saved && Array.isArray(saved.rateLimits) && saved.rateLimits.length ? saved : null
+}
+// Когда эта сессия сама последний раз получила замер; после него её показание не старше общего
+let ownMeasureAt = 0
+
 async function readUsage($: EngineInterface) {
   const u = await $.session.usage()
   const at = await $.clock.now()
-  await update($, limits, () => ({ at, context: u.context, rateLimits: u.rateLimits }))
+  const shared = await sharedRates($)
+  // Контекст у каждой сессии свой, а лимиты общие на аккаунт: берём то показание, что свежее
+  const rateLimits = shared && shared.at > ownMeasureAt ? shared.rateLimits : u.rateLimits
+  await update($, limits, () => ({ at, context: u.context, rateLimits }))
 }
 
 // Запускает collector/collect.py; он читает логи всех сессий и печатает сводку JSON
@@ -1153,6 +1200,10 @@ export const register: Register = on => {
   on('session.measure', async ($, e, next) => {
     const at = await $.clock.now()
     await update($, limits, () => ({ at, context: e.context, rateLimits: e.rateLimits }))
+    // Это показание только что пришло с ответом модели: оно самое свежее для всех панелей.
+    // Пишем каждый замер, а не только сдвиг на целый пункт, иначе общее отставало бы на доли пункта
+    ownMeasureAt = at
+    if (e.rateLimits.length) await $.store.set('rates', { at, rateLimits: e.rateLimits }).catch(() => undefined)
     void alertLimits($).catch(() => undefined)
 
     return next(e)
@@ -1205,15 +1256,18 @@ export const register: Register = on => {
     const idleMin = Math.floor(((await $.clock.now()) - last) / 60_000)
     if (idleMin < WARN_MIN) return next(e)
     const cal = s?.cal ?? 255_000
+    const isWeek = perWeek(s)
+    const unit = isWeek ? t('недели', 'of the week') : t('лимита', 'of the limit')
+    const cost = share((ctx * 2) / cal, isWeek)
     const isCold = idleMin >= COLD_MIN
     const text = isCold
       ? t(
-          `Перерыв ${idle(idleMin)}, кэш остыл: следующий ответ перечитает ${kilo(ctx)} заново, это около ${num((ctx * 2) / cal)}% лимита. После сжатия шаги станут в разы дешевле.`,
-          `Break of ${idle(idleMin)}, the cache has cooled: the next reply rereads ${kilo(ctx)}, about ${num((ctx * 2) / cal)}% of the limit. After compacting, steps get several times cheaper.`,
+          `Перерыв ${idle(idleMin)}, кэш остыл: следующий ответ перечитает ${kilo(ctx)} заново, это около ${cost}% ${unit}. После сжатия шаги станут в разы дешевле.`,
+          `Break of ${idle(idleMin)}, the cache has cooled: the next reply rereads ${kilo(ctx)}, about ${cost}% ${unit}. After compacting, steps get several times cheaper.`,
         )
       : t(
-          `Кэш остынет через ${COLD_MIN - idleMin} мин. Пока он тёплый, сжатие дешёвое; потом ${kilo(ctx)} придётся читать заново, около ${num((ctx * 2) / cal)}% лимита.`,
-          `The cache cools in ${COLD_MIN - idleMin} min. Compacting is cheap while it is warm; later ${kilo(ctx)} must be reread, about ${num((ctx * 2) / cal)}% of the limit.`,
+          `Кэш остынет через ${COLD_MIN - idleMin} мин. Пока он тёплый, сжатие дешёвое; потом ${kilo(ctx)} придётся читать заново, около ${cost}% ${unit}.`,
+          `The cache cools in ${COLD_MIN - idleMin} min. Compacting is cheap while it is warm; later ${kilo(ctx)} must be reread, about ${cost}% ${unit}.`,
         )
     const { Box, Text, Button } = $.ui.resolve(e)
 
@@ -1289,7 +1343,7 @@ export const register: Register = on => {
       return (
         <Box key={r.id} flexDirection="column" gap="xs">
           <Box position="relative" flexDirection="column" overflow="hidden">
-            {draw(sessionRowSvg(r))}
+            {draw(sessionRowSvg(r, perWeek(s)))}
             {/* Нажимается вся строка: она выше кнопки, поэтому кнопок две, одна под другой */}
             {open && isDrawn && hit(`open-${r.id}`, open, 2)}
           </Box>
@@ -1315,7 +1369,9 @@ export const register: Register = on => {
     // В широком ряду кнопки прижаты к краям, между ними распорка
     const spacer = isWide ? <Box flexGrow={1} /> : null
     const wideGap = isWide ? { gap: 'xs' as const } : {}
-    const shownBlocks = view.order.filter(id => !view.closed.includes(id))
+    // Без 5-часового лимита его блок пуст: он скрыт и виден только в настройке, с объяснением
+    const isHidden = (id: BlockId) => id === 'forecast' && noFive(lim) && !isArranging
+    const shownBlocks = view.order.filter(id => !view.closed.includes(id) && !isHidden(id))
     // В колонках Интернет встаёт четвёртой шкалой к лимитам, если они видны; иначе остаётся квадратом у кнопок
     const netInBand = cols > 1 && shownBlocks.includes('gauges') && !view.folded.includes('gauges')
 
@@ -1384,7 +1440,7 @@ export const register: Register = on => {
       )
     }
     const content = (id: BlockId, bw: number) => {
-      if (id === 'gauges') return draw(gaugesSvg(lim, tz, netInBand, netNow))
+      if (id === 'gauges') return draw(gaugesSvg(lim, s, tz, netInBand, netNow))
       if (id === 'forecast') return draw(forecastSvg(s, lim, now, tz))
       if (id === 'actions') return actions(bw)
       if (!s) return null
@@ -1444,6 +1500,8 @@ export const register: Register = on => {
     const heightOf = (id: BlockId) => {
       const head = isArranging ? 30 : 0
       if (view.folded.includes(id)) return head + 26
+      // Без 5-часового лимита блок виден только в настройке, одной строкой
+      if (id === 'forecast' && noFive(lim)) return head + 54
       if (id === 'gauges' || id === 'forecast') return head + 134
       if (id === 'actions') return head + 70
       if (!s) return head
@@ -1508,7 +1566,9 @@ export const register: Register = on => {
         <Box flexDirection="row" alignItems="center" justifyContent="space-between" gap={1}>
           <Text {...noteColor}>
             {s
-              ? t(`Обновлено ${clock(s.at, tz)} · 1% лимита ≈ ${thousands(s.cal)} ед.`, `Updated ${clock(s.at, tz)} · 1% of the limit ≈ ${thousands(s.cal)} units`)
+              ? perWeek(s)
+                ? t(`Обновлено ${clock(s.at, tz)} · 1% недели ≈ ${bigUnits(s.cal)} ед.`, `Updated ${clock(s.at, tz)} · 1% of the week ≈ ${bigUnits(s.cal)} units`)
+                : t(`Обновлено ${clock(s.at, tz)} · 1% лимита ≈ ${thousands(s.cal)} ед.`, `Updated ${clock(s.at, tz)} · 1% of the limit ≈ ${thousands(s.cal)} units`)
               : t('Первое обновление…', 'First update…')}
           </Text>
           {btn('refresh', t('Обновить', 'Refresh'), false, size(LOW_CHIP, paneW, 130), () => void refresh($, true))}

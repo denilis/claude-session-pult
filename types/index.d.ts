@@ -47,7 +47,7 @@ export type Week = {
   endPct: number | null
 }
 
-// Сводка по всем сессиям; ед. = токены с поправкой на цену, cal = ед. на 1% пятичасового лимита
+// Сводка по всем сессиям; ед. = токены с поправкой на цену, cal = ед. на 1% лимита из limitKind
 export type Snapshot = {
   at: number
   tzOffsetMin: number
@@ -55,11 +55,15 @@ export type Snapshot = {
   todayPct: number
   sinceWindow: number
   rate30Pct: number
-  // % пятичасового лимита: по часам суток и по 10-минуткам текущего окна
+  // % лимита: по часам суток и по 10-минуткам текущего 5-часового окна
   hours: number[]
   winStart: number | null
   winBuckets: number[]
   cal: number
+  // От какого лимита все проценты сводки: пятичасового или, если его на тарифе нет, недельного
+  limitKind: 'five_hour' | 'seven_day'
+  // Только у недельного: сколько % недели ушло сегодня и бюджет дня (остаток поровну на дни до сброса)
+  day: { pct: number; budget: number } | null
   agents: number
   // Эта сессия по её логу: время последнего сообщения (мс) и контекст; null, если лога нет
   self: { id: string; lastTs: number | null; ctx: number } | null
@@ -70,12 +74,16 @@ export type Snapshot = {
   top: { title: string; pct: number }[]
 }
 
-// Лимиты и контекст этой сессии, как их отдаёт $.session.usage()
+// Лимиты и контекст этой сессии, как их отдаёт $.session.usage(). Окна лимитов берутся самые свежие
+// из всех сессий (хранилище, ключ rates): у простаивающей сессии своё показание устаревает
 export type Limits = {
   at: number
   context: { tokens?: number; window: number; percent?: number }
-  rateLimits: { kind: string; percentUsed: number; resetsAt?: string }[]
+  rateLimits: RateLimit[]
 }
+export type RateLimit = { kind: string; percentUsed: number; resetsAt?: string }
+// Последнее показание окон лимитов, что пришло с ответом модели в любой сессии
+export type Rates = { at: number; rateLimits: RateLimit[] }
 
 declare module 'claude-code' {
   interface PluginState {

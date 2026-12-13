@@ -28,6 +28,9 @@ DAY = 86400
 W_IN, W_CW5, W_CW1, W_CR, W_OUT = 1.0, 1.25, 2.0, 0.1, 5.0
 MODEL_K = {"opus": 1.0, "sonnet": 0.6, "haiku": 0.2}
 DEFAULT_CAL = 255_000  # ед. на 1% пятичасового лимита, замер 29.10.2026
+# Тариф без 5-часового лимита (Ultra после проверки): проценты считаются от недельного
+DEFAULT_CAL_WEEK = 5_500_000  # ед. на 1% недельного лимита Ultra, замер 12.12.2026
+WEEK_CAL_DELTA = 8  # столько пунктов недели нужно для замера: сервер отдаёт целые проценты
 RUNNING_SEC = 120
 COLD_MIN = 60
 COOLING_MIN = 40  # с этого простоя пульт показывает, сколько будет стоить опоздание
@@ -119,6 +122,26 @@ def week_forecast(cache, pct, reset, now):
         "hitAt": round(hit * 1000) if hit and hit < reset else None,
         "endPct": round(pct + per_sec * (reset - now)) if per_sec is not None else None,
     }
+
+
+def week_cal(points, pct, now, spent, ref):
+    """Единиц на 1% недели: расход от давнего показания до нынешнего, делённый на рост процента.
+    Простаивающая сессия могла записать старое, заниженное показание, а настоящий процент не падает,
+    поэтому у точки берётся наибольшее из показаний до неё. spent: [время, ед.] всех ответов за сутки"""
+    top = 0
+    base = None
+    for ts, p in points:
+        top = max(top, p)
+        if ts >= now - DAY:
+            base = (ts, top)
+            break
+    if not base or pct - base[1] < WEEK_CAL_DELTA:
+        return None
+    units = sum(u for ts, u in spent if ts >= base[0])
+    cal = units / (pct - base[1])
+    # Процент недели считает весь аккаунт, а логи только этот компьютер: работа на другом ПК или в чате на сайте
+    # может только занизить замер. Поэтому не берём замер меньше половины прежнего (ref); выше бывает, если подняли лимит
+    return cal if cal >= ref / 2 else None
 
 
 def app_sessions():
@@ -230,10 +253,19 @@ def main():
     week_pct = float(sys.argv[4]) if len(sys.argv) > 4 and sys.argv[4] else None
     week_reset = ts_epoch(sys.argv[5]) if len(sys.argv) > 5 and sys.argv[5] else 0
     midnight = dt.datetime.combine(dt.date.today(), dt.time()).timestamp()
-    keep_from = min(midnight, win_start or midnight, now - 6 * 3600)
+    # Недельный лимит пришёл, а 5-часового нет: на этом тарифе его сняли, проценты считаем от недели.
+    # Для замера нужен расход за сутки
+    per_week = win_pct is None and week_pct is not None and bool(week_reset)
 
     cache = load_cache()
     files = cache["files"]
+    # В кэше мог остаться расход только за последние часы: один раз перечитываем логи за сутки
+    # и дальше держим сутки всегда, чтобы пропажа лимитов на минуту не обрезала их снова
+    if per_week and not cache.get("dayKept"):
+        for st in files.values():
+            st.update(off=0, ev=[], ids=[])
+        cache["dayKept"] = True
+    keep_from = min(midnight, win_start or midnight, now - (DAY if cache.get("dayKept") else 6 * 3600))
     seen_paths = set()
     for dirpath, _, names in os.walk(ROOT):
         for name in names:
@@ -263,6 +295,7 @@ def main():
     # Возобновлённая сессия копирует историю в новый файл: ответ считаем один раз,
     # за тем файлом, что создан раньше
     counted = set()
+    spent = []  # [время, ед.] каждого ответа без повторов: для недельной калибровки
     for path, st in sorted(files.items(), key=lambda kv: kv[1].get("born", 0)):
         sid, kind = describe(path)
         s = sessions.setdefault(sid, {"id": sid, "agents": 0, "units": 0, "mtime": 0})
@@ -278,6 +311,7 @@ def main():
             if key in counted:
                 continue
             counted.add(key)
+            spent.append((ts, units))
             if ts >= midnight:
                 today["units"] += units
                 today["tokens"] += tokens
@@ -291,12 +325,27 @@ def main():
             if ts >= now - 1800:
                 last30 += units
 
-    cal = cache.get("cal") or DEFAULT_CAL
-    if win_pct and win_pct >= 5 and since_win > 0:
-        cal = since_win / win_pct
-        cache["cal"] = cal
     week = week_forecast(cache, week_pct, week_reset, now) if week_pct is not None and week_reset else None
+    day = None
+    if per_week:
+        ref = cache.get("calWeek") or DEFAULT_CAL_WEEK
+        measured = week_cal(cache["week"]["points"], week_pct, now, spent, ref)
+        if measured:
+            cache["calWeek"] = measured
+        cal = measured or ref
+        # Бюджет дня: остаток недели поровну на дни до сброса; в последние сутки можно тратить весь остаток.
+        # Если окно началось сегодня, вчерашнее ушло на прошлую неделю
+        day_from = max(midnight, week_reset - WEEK)
+        day_pct = sum(u for ts, u in spent if ts >= day_from) / cal
+        left_days = max(1.0, (week_reset - day_from) / DAY)
+        day = {"pct": round(day_pct, 1), "budget": round((100 - max(0.0, week_pct - day_pct)) / left_days, 1)}
+    else:
+        cal = cache.get("cal") or DEFAULT_CAL
+        if win_pct and win_pct >= 5 and since_win > 0:
+            cal = since_win / win_pct
+            cache["cal"] = cal
     save_cache(cache)
+    digits = 3 if per_week else 1
 
     # Те же копии истории дают две строки одной сессии: склеиваем по названию и папке
     apps = app_sessions()
@@ -350,7 +399,7 @@ def main():
             "agents": s["agents"],
             "units": s["units"],
             # Сколько процентов лимита съест следующий ответ, если кэш остынет или уже остыл
-            "coldPct": round(ctx * W_CW1 / cal, 1) if idle >= COOLING_MIN and big else None,
+            "coldPct": round(ctx * W_CW1 / cal, digits) if idle >= COOLING_MIN and big else None,
             "coldInMin": max(1, round(COLD_MIN - idle)) if COOLING_MIN <= idle < COLD_MIN and big else None,
             "urgent": big and COLD_MIN - URGENT_MIN <= idle < COLD_MIN,
         })
@@ -372,10 +421,13 @@ def main():
         "todayPct": round(today["units"] / cal, 1),
         "sinceWindow": since_win,
         "rate30Pct": round(last30 / cal, 2),
-        "hours": [round(u / cal, 1) for u in hours],
+        "hours": [round(u / cal, digits) for u in hours],
         "winStart": round(win_start * 1000) if win_start else None,
         "winBuckets": [round(u / cal, 2) for u in win_buckets] if win_start else [],
         "cal": round(cal),
+        # От какого лимита считаны все проценты сводки; у недельного ещё сегодняшний расход и бюджет дня
+        "limitKind": "seven_day" if per_week else "five_hour",
+        "day": day,
         "agents": sum(r["agents"] for r in rows),
         "self": me,
         "week": week,
@@ -383,7 +435,7 @@ def main():
         # Архивные не ждут ответа, но их расход остаётся в итогах и лидерах
         "sessions": [r for r in rows if r["id"] not in archived][:12],
         "top": sorted(
-            ({"title": r["title"], "pct": round(r["units"] / cal, 1)} for r in rows if r["units"]),
+            ({"title": r["title"], "pct": round(r["units"] / cal, digits)} for r in rows if r["units"]),
             key=lambda r: -r["pct"],
         )[:3],
     }, ensure_ascii=True))

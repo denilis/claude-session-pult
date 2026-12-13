@@ -36,7 +36,7 @@ The top row has buttons for the theme (Ivory, Gold, Violet), the language (RU, E
 
 You can rearrange the blocks. Press the four-squares icon in the top right corner: each block gets up and down arrows, a collapse button and a close button. A collapsed block stays as a strip with its name; click it to expand. Closed blocks come back through buttons at the bottom of the panel, next to Reset and Done. The app doesn't support drag and drop, so it's arrows only.
 
-Three rings show the 5-hour limit, the weekly limit and this session's context. Below them:
+Three rings show the 5-hour limit, the weekly limit and this session's context. The limit figures come from the latest model reply in any of your sessions, so a session that has been idle for hours doesn't show stale numbers. Below the rings:
 
 - **Compact** shrinks the context into a summary that keeps the goal, the decisions and the file paths.
 - **Status, Report, Check** are one-click prompts to Claude: what has been done, a wrap-up of the task, a check of the result before you send it anywhere.
@@ -50,6 +50,16 @@ Further down: forecasts of when the 5-hour and weekly limits will run out, today
 ## Wide panel
 
 The layout follows the panel's width. A narrow panel shows one column. At about 600 px the blocks move into two columns, at about 950 px into three. The limit rings with the speed gauge and the four buttons span the full width; the other blocks keep your order, each going into the shorter column. Font and rings stay the same size, and changing only the panel height doesn't change the layout. Columns work in the Claude desktop app for Windows and macOS; in the terminal and VS Code the panel stays a single column.
+
+## Plans without a 5-hour limit
+
+On the Ultra plan, Anthropic removes the 5-hour limit once it has verified the account, and only the weekly limit remains. The panel notices when the app stops reporting a 5-hour limit and adapts:
+
+- The first ring, **Today**, shows how much of the week you have used since midnight, with your budget for the day below it. The budget is what's left of the week, split evenly across the days until the reset: with 45% left and a day and a half to go, today's budget is 30%. If you go over it, the ring turns to the alarm color.
+- The 5-hour block is hidden. It stays in the block layout with a note saying why, and comes back if the limit does.
+- Usage by hour, session shares and the cost of a cold cache are shown as a percentage of the week. The panel works out how many units 1% of the week is worth from the last 24 hours of usage; on my plan it comes to about 5.5 million.
+
+Plans with a 5-hour limit look the same as before.
 
 ## Session rows
 
