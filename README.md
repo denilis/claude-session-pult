@@ -45,7 +45,7 @@ Next to the buttons, a small gauge shows your download speed. One measurement se
 
 `/new-sheet` gives you a clean slate: Claude writes the project memory to `PROJECT_MEMORY.md`, the context is cleared, then Claude reads the memory back and tells you in one line where you left off.
 
-Further down: forecasts of when the 5-hour and weekly limits will run out, today's sessions, usage by hour and each model's share.
+Further down: forecasts of when the 5-hour and weekly limits will run out, today's sessions, projects with their cost and skills, usage by hour and each model's share.
 
 ## Wide panel
 
@@ -72,7 +72,7 @@ The row color shows the status. The colors below are for the default Gold theme;
 - **Green**: running
 - **Gray**: stopped
 
-A session that waits for you shows what it is waiting for. Sessions with a context over 100K tokens whose cache goes cold in less than 15 minutes move to the top, with the cost of being late shown as a percentage of your limit.
+A session that waits for you shows what it is waiting for. Sessions with a context over 100K tokens whose cache goes cold in less than 15 minutes move to the top, with the cost of being late shown as a percentage of your limit. After the context, each row shows what the whole session has cost in dollars, from its first message and including its subagents; hover to see the day it started.
 
 <p>
   <img src="docs/panel-sessions-violet.png" alt="Session list in the Violet theme" width="300">
@@ -80,6 +80,19 @@ A session that waits for you shows what it is waiting for. Sessions with a conte
 </p>
 
 Left: the session list in the Violet theme. Right: rearranging blocks in the Ivory theme. Session titles are blurred.
+
+## Projects and cost
+
+The Projects block shows what each project has cost and which skills it used. A project is the folder a session was started in. Sessions in worktrees (`.claude/worktrees`) count toward the repository folder, and links to a folder (junctions, symlinks) count toward the real folder.
+
+- The All time, 30 days and Today buttons switch the period. The choice is shared by all sessions.
+- The header shows the period's total: money, number of projects, tokens and the first day of the history.
+- A project row shows the folder name, the money, a bar relative to the most expensive project, tokens and sessions. Click a row to expand it: the skills used in this project with their call counts, money by model, the last three sessions with their cost, and the folder path. Above the skills the panel says how many of all the skills called in the period this project used and how many calls there were, for example "11 of 75 | 51 calls". Click again to collapse.
+- The six most expensive projects are listed. The "N projects more | show all" button below them lists the rest, and any of them expands the same way. "Collapse the list" goes back to six. Past 156 projects, the rest are summed up in one line.
+
+The money is notional: tokens are priced at Anthropic's API list prices (input, cache writes and reads, output, per model). Nobody pays that on a subscription, but it shows which project ate what. As a check, over two weeks the panel came within 1% of ccusage, and for a single session it matched to the cent the total Claude Code writes to its own log.
+
+The panel counts only the logs on this computer. The first count of the whole history runs in 25-second chunks, one per refresh; while it runs, the block header says "counting history" with a percentage. For 12 GB of logs that takes three refreshes, after which each refresh takes about a second. The totals live in a separate file, so they survive Claude Code deleting old logs.
 
 ## What it does on its own
 
@@ -90,7 +103,7 @@ Left: the session list in the Violet theme. Right: rearranging blocks in the Ivo
 
 ## Data and privacy
 
-Everything is computed on your computer: the panel reads session logs in `~/.claude/projects` and the app's session files, and sends nothing anywhere. The only network access is the speed test, which downloads a test file from Cloudflare. It runs Python (session list, charts, speed test), PowerShell (Windows notifications and the system language), rundll32 (opening sessions) and, on macOS, `defaults` (the system language). It keeps a small cache in `~/.claude/cache/session-pult.json`.
+Everything is computed on your computer: the panel reads session logs in `~/.claude/projects` and the app's session files, and sends nothing anywhere. The only network access is the speed test, which downloads a test file from Cloudflare. It runs Python (session list, charts, speed test), PowerShell (Windows notifications and the system language), rundll32 (opening sessions) and, on macOS, `defaults` (the system language). It keeps a small cache in `~/.claude/cache/session-pult.json` and the per-project cost and skill ledger in `~/.claude/cache/session-pult-ledger.sqlite` (about 20 MB for 12 GB of logs). Delete the ledger and the panel rebuilds it from the logs still on disk.
 
 The panel spends tokens only when you ask it to: the Compact, Status, Report and Check buttons and `/new-sheet`.
 

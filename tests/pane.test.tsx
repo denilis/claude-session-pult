@@ -30,12 +30,69 @@ const SNAPSHOT = {
   },
   appInFront: true,
   sessions: [
-    { id: '14815d4b', title: 'Тестовый проект А', project: 'Проект-А', link: 'claude://claude.ai/epitaxy/local_14815d4b-0000-0000-0000-000000000000', note: null, needs: false, doneAt: NOW, seen: true, status: 'running', idleMin: 0, ctx: 356_000, agents: 2, units: 14_900_000, coldPct: null, coldInMin: null, urgent: false },
+    // Цена всей сессии с первого сообщения; у строки кейса её нет, как у сборщика прошлой версии
+    { id: '14815d4b', title: 'Тестовый проект А', project: 'Проект-А', link: 'claude://claude.ai/epitaxy/local_14815d4b-0000-0000-0000-000000000000', note: null, needs: false, doneAt: NOW, seen: true, status: 'running', idleMin: 0, ctx: 356_000, agents: 2, units: 14_900_000, usd: 64.79, tok: 151_000_000, since: Date.parse('2026-10-28T09:00:00Z'), coldPct: null, coldInMin: null, urgent: false },
     { id: '0b67965a', title: 'Тестовый кейс & <клиент>', project: 'Кейс', link: LINK, note: 'Доделать его в этой же папке?', needs: true, doneAt: NOW - 300_000, seen: true, status: 'waiting', idleMin: 5, ctx: 120_000, agents: 0, units: 2_000_000, coldPct: null, coldInMin: null, urgent: false },
     // Сессия из терминала: ссылки нет, статус нарисован на картинке
     { id: 'a97eb71a', title: 'Тестовый проект В', project: 'Проект-В', link: null, note: null, needs: false, doneAt: NOW - 19_560_000, seen: true, status: 'stopped', idleMin: 326, ctx: 517_000, agents: 0, units: 0, coldPct: 3.5, coldInMin: null, urgent: false },
   ],
   top: [{ title: 'Тестовый проект А', pct: 50.7 }],
+  // Деньги и скиллы по папкам: за всё время два проекта на виду и семь в остатке, из них подробно два
+  // (как у сборщика, когда проектов больше 150); за 30 дней один и без счёта скиллов, как у старого сборщика; сегодня пусто
+  projects: {
+    since: Date.parse('2026-06-26T10:00:00Z'),
+    progress: 1,
+    periods: {
+      all: {
+        usd: 1934.5,
+        tok: 4_120_000_000,
+        count: 9,
+        skillKinds: 75,
+        top: [
+          {
+            name: 'Тестовый проект А',
+            path: 'F:\\Проекты\\Проект-А',
+            usd: 1697.14,
+            tok: 4_051_579_997,
+            sessions: 44,
+            skills: [['bulletproof', 13], ['vtbm-context', 7], ['superpowers:brainstorming', 5], ['claude-api', 4]],
+            skillKinds: 4,
+            skillCalls: 29,
+            models: [['opus-5-5', 874.47], ['fable-5-2', 495.43], ['sonnet-5-5', 172.11]],
+            recent: [
+              { title: 'Тестовый проект А', usd: 64.79, at: NOW - 600_000 },
+              { title: 'Диск & <C>', usd: 10.53, at: Date.parse('2026-10-26T08:00:00Z') },
+            ],
+          },
+          { name: null, path: null, usd: 3.2, tok: 2_000_000, sessions: 1, skills: [], skillKinds: 0, skillCalls: 0, models: [['opus-5-5', 3.2]], recent: [{ title: 'a97eb71a', usd: 3.2, at: NOW - 86_400_000 }] },
+        ],
+        more: [
+          {
+            name: 'Тестовый пульт',
+            path: 'F:\\Проекты\\Пульт',
+            usd: 2.96,
+            tok: 7_000_000,
+            sessions: 3,
+            skills: [['plugin-authoring', 4], ['bulletproof', 3]],
+            skillKinds: 2,
+            skillCalls: 7,
+            models: [['opus-5-5', 2.96]],
+            recent: [{ title: 'Тестовый пульт', usd: 2.96, at: NOW - 3_600_000 }],
+          },
+          { name: 'Тестовый проект Г', path: 'F:\\Проекты\\Г', usd: 1.2, tok: 900_000, sessions: 1, skills: [], skillKinds: 0, skillCalls: 0, models: [['sonnet-5-5', 1.2]], recent: [] },
+        ],
+        rest: { count: 7, usd: 234.16 },
+      },
+      month: {
+        usd: 637,
+        tok: 1_500_000_000,
+        count: 1,
+        top: [{ name: 'Тестовый проект А', path: 'F:\\Проекты\\Проект-А', usd: 637, tok: 1_500_000_000, sessions: 21, skills: [['bulletproof', 5]], models: [['opus-5-5', 637]], recent: [] }],
+        rest: { count: 0, usd: 0 },
+      },
+      today: { usd: 0, tok: 0, count: 0, top: [], rest: { count: 0, usd: 0 } },
+    },
+  },
 }
 const USAGE = {
   startedAt: NOW - 3_600_000,
@@ -84,7 +141,7 @@ test('пульт рисует кольца, прогноз, сессии раз�
 
   for (const surface of ['desktop', 'vscode'] as const) {
     const ui = await $.ui.mount({ ...PANE, surface })
-    const [gauges, , forecast, week, head, rowA, rowCase, rowB, hours, spend] = await charts(ui)
+    const [gauges, , forecast, week, head, rowA, rowCase, rowB, projectsHead, , , hours, spend] = await charts(ui)
     expect(gauges?.alt).toBe('Лимит 5 часов 17%, неделя 72%, контекст 36%')
     expect(forecast?.alt).toContain('кончится ≈ 15:56')
     expect(week?.alt).toBe('Недельное окно: 72%, кончится ≈ 31 окт 01:00')
@@ -113,6 +170,8 @@ test('пульт рисует кольца, прогноз, сессии раз�
     // Что ждёт сессия видно сразу, а отвечают в самом чате: кнопки ответа нет
     expect((await ui.find({ type: 'Text', text: /в этой же папке/ }))?.text).toBe('Доделать его в этой же папке?')
     expect(await ui.find({ key: 'reply-0b67965a' })).toBeUndefined()
+    expect(projectsHead?.alt).toContain('$1 935')
+    expect(await shown(ui)).toContain('Ещё 7 проектов: $234 | показать все ▾')
     expect(hours?.alt).toContain('110%')
     expect(spend?.alt).toContain('opus-5-5 99%')
     expect(await shown(ui)).toContain('Сжать · 356K')
@@ -231,7 +290,10 @@ test('блоки: порядок, сворачивание, закрытие и 
   await ui.press({ key: 'arrange' })
   expect(await ui.find({ key: 'block-up-hours' })).toBeDefined()
 
-  // Вверх: часы встают перед сессиями. Без записи в хранилище следующее обновление вернуло бы порядок
+  // Вверх: часы встают перед проектами, потом перед сессиями. Без записи в хранилище следующее обновление вернуло бы порядок
+  expect(await place(HOURS)).toBeGreaterThan(await place(SESSIONS))
+  await ui.press({ key: 'block-up-hours' })
+  expect(await place(HOURS)).toBeLessThan(await place('Проекты,'))
   expect(await place(HOURS)).toBeGreaterThan(await place(SESSIONS))
   await ui.press({ key: 'block-up-hours' })
   await $.command.run({ command: 'pult', args: '' } as never)
@@ -240,6 +302,7 @@ test('блоки: порядок, сворачивание, закрытие и 
   // Закрытый блок исчезает и возвращается кнопкой, соседом для стрелки он не считается
   await ui.press({ key: 'block-close-week' })
   expect(await place(week)).toBe(-1)
+  await ui.press({ key: 'block-up-spend' })
   await ui.press({ key: 'block-up-spend' })
   await ui.press({ key: 'block-up-spend' })
   expect(await place(MODELS)).toBeLessThan(await place(HOURS))
@@ -840,8 +903,8 @@ test('широкая панель: две колонки, Интернет в п
   expect(chipOf('RU')).toContain('viewBox="0 0 40 26"')
   expect(chipOf('Обновить')).toContain('viewBox="0 0 126 26"')
   // Лимиты и кнопки во всю ширину, остальное по порядку в более короткую колонку
-  expect(await blocksIn(ui, 'col-2-0')).toEqual(['forecast', 'sessions'])
-  expect(await blocksIn(ui, 'col-2-1')).toEqual(['week', 'hours', 'spend'])
+  expect(await blocksIn(ui, 'col-2-0')).toEqual(['forecast', 'sessions', 'hours'])
+  expect(await blocksIn(ui, 'col-2-1')).toEqual(['week', 'projects', 'spend'])
   const row = all.find(c => c.alt.startsWith('Тестовый кейс'))
   expect(row?.source).toContain('viewBox="0 0 327 44"')
   expect(all.find(c => c.alt.startsWith('Пятичасовое окно'))?.source).toContain('viewBox="0 0 327 134"')
@@ -862,9 +925,9 @@ test('очень широкая панель: три колонки', async ($, 
 
   // 140 ячеек: 1040 точек, три колонки по 341
   const ui = await $.ui.mount({ ...wide(140), surface: 'desktop' })
-  expect(await blocksIn(ui, 'col-2-0')).toEqual(['forecast', 'hours'])
-  expect(await blocksIn(ui, 'col-2-1')).toEqual(['week', 'spend'])
-  expect(await blocksIn(ui, 'col-2-2')).toEqual(['sessions'])
+  expect(await blocksIn(ui, 'col-2-0')).toEqual(['forecast', 'projects'])
+  expect(await blocksIn(ui, 'col-2-1')).toEqual(['week', 'hours'])
+  expect(await blocksIn(ui, 'col-2-2')).toEqual(['sessions', 'spend'])
   expect((await sources(ui)).find(c => c.alt.startsWith('Недельное окно'))?.source).toContain('viewBox="0 0 341 134"')
   await ui.unmount()
 })
@@ -881,9 +944,9 @@ test('широкая панель держит порядок из настро�
   await $.command.run({ command: 'pult', args: '' } as never)
 
   const ui = await $.ui.mount({ ...wide(90), surface: 'desktop' })
-  // Кнопки первые, лимиты последние, между ними колонки
-  expect(await blocksIn(ui, 'col-1-0')).toEqual(['sessions', 'hours'])
-  expect(await blocksIn(ui, 'col-1-1')).toEqual(['forecast', 'week', 'spend'])
+  // Кнопки первые, лимиты последние, между ними колонки. Проектов в сохранённом порядке не было: они встали за сессиями
+  expect(await blocksIn(ui, 'col-1-0')).toEqual(['sessions', 'forecast', 'hours'])
+  expect(await blocksIn(ui, 'col-1-1')).toEqual(['projects', 'week', 'spend'])
   const all = await charts(ui)
   expect(all.at(-1)?.alt).toContain('Интернет, 127 Мбит/с')
   expect((await sources(ui)).some(c => c.source.includes(SQUARE))).toBe(false)
@@ -1022,7 +1085,7 @@ test('тариф без 5-часового лимита: бюджет дня п�
   // Бюджет превышен: цветом тревоги и кольцо дня, и контекст
   expect(gauges?.source.split('stroke="#E8A26B"').length).toBe(3)
   const columns = [...((await blocksIn(ui, 'col-2-0')) ?? []), ...((await blocksIn(ui, 'col-2-1')) ?? [])]
-  expect(columns.sort()).toEqual(['hours', 'sessions', 'spend', 'week'])
+  expect(columns.sort()).toEqual(['hours', 'projects', 'sessions', 'spend', 'week'])
   await ui.unmount()
 
   // Полоса об остывшем кэше считает в процентах недели
@@ -1086,4 +1149,221 @@ test('лимиты берутся самые свежие из всех сесс
   // Замер без окон лимитов (до первого показания) общее не стирает
   await measure([], ['rateLimits'])
   expect(ratesNow()).toEqual([5.9, 72])
+})
+
+// Блок «Проекты»: своё хранилище, чтобы видеть общий для сессий выбор периода
+type TestOn = Parameters<Extract<Parameters<typeof test>[1], (...args: never[]) => unknown>>[1]
+const projectsSetup = (on: TestOn, snapshot: unknown, saved: Record<string, unknown> = {}, current?: () => unknown) => {
+  mock.clock(on, { now: NOW })
+  mock.env(on, { LANG: 'ru_RU.UTF-8' })
+  on('store.get', (_, e) => ({ value: saved[e.key] }))
+  on('store.set', (_, e) => {
+    saved[e.key] = e.value
+    return { value: { isSet: true, version: 1 } }
+  })
+  on('ui.open', () => ({ value: { isPlaced: true } }))
+  on('session.id', () => ({ value: 'test-session' }))
+  on('session.usage', () => ({ value: USAGE }))
+  on('ui.toast', () => ({ value: undefined }))
+  on('process.run', () => ({
+    value: { exitCode: 0, stdout: JSON.stringify(current ? current() : snapshot), stderr: '', isStdoutTruncated: false, isStderrTruncated: false },
+  }))
+  return saved
+}
+const byAlt = async (ui: Parameters<typeof sources>[0], start: string) => (await sources(ui)).find(c => c.alt.startsWith(start))
+
+test('проекты: деньги, токены, сессии и скиллы по папкам, остаток, раскрытие по нажатию', async ($, on) => {
+  projectsSetup(on, SNAPSHOT)
+  await $.command.run({ command: 'pult', args: '' } as never)
+  const ui = await $.ui.mount({ ...PANE, surface: 'desktop' })
+
+  const head = await byAlt(ui, 'Проекты,')
+  expect(head?.alt).toBe('Проекты, всё время: $1 935, 9 проектов, 4,1 млрд ток., с 26 июн | этот ПК')
+  expect(head?.source).toContain('>$1 935</text>')
+  const row = await byAlt(ui, 'Тестовый проект А: $')
+  // В строке деньги, токены и сессии; скиллов в строке нет, они только у раскрытого проекта
+  expect(row?.alt).toBe('Тестовый проект А: $1 697, 4,1 млрд ток., 44 сессии')
+  expect(row?.source).toContain('>$1 697</text>')
+  expect(row?.source).toContain('4,1 млрд ток. | 44 сессии')
+  expect(row?.source).toContain('viewBox="0 0 320 54"')
+  expect(row?.source).not.toContain('bulletproof')
+  expect(row?.source).toContain('<title>F:\\Проекты\\Проект-А</title>')
+  // Сессии без папки подписаны
+  const noFolder = await byAlt(ui, 'без папки:')
+  expect(noFolder?.alt).toBe('без папки: $3,20, 2,0 млн ток., 1 сессия')
+  expect(noFolder?.source).not.toContain('скиллы')
+  expect(await shown(ui)).toContain('Ещё 7 проектов: $234 | показать все ▾')
+
+  // Нажатие раскрывает проект: его скиллы с плагином и счётом из всех за период, деньги по моделям, последние сессии, путь
+  expect(await byAlt(ui, 'Тестовый проект А: скиллы')).toBeUndefined()
+  await ui.press({ key: 'project-0' })
+  const detail = await byAlt(ui, 'Тестовый проект А: скиллы')
+  expect(detail?.alt).toContain('скиллы этого проекта (4 из 75, 29 вызовов): bulletproof 13, vtbm-context 7, superpowers:brainstorming 5, claude-api 4;')
+  expect(detail?.source).toMatch(/>(СКИЛЛЫ ЭТОГО ПРОЕКТА|Скиллы этого проекта)<\/text>/)
+  expect(detail?.source).toContain('text-anchor="end" class="m">4 из 75 | 29 вызовов</text>')
+  expect(detail?.source).toContain('superpowers:brainstorming 5')
+  expect(detail?.source).not.toContain('и ещё')
+  expect(detail?.source).toContain('opus 5.5 $874')
+  expect(detail?.source).toContain('fable 5.2 $495')
+  expect(detail?.source).toContain('Диск &amp; &lt;C&gt;')
+  expect(detail?.source).toContain('26 окт | $10,53')
+  expect(detail?.source).toContain('F:\\Проекты\\Проект-А</text>')
+  expect((await byAlt(ui, 'Тестовый проект А: $'))?.source).toContain('M300 45l5-5 5 5')
+  // Второй проект раскрывается вместо первого, повторное нажатие сворачивает. Без скиллов счёта нет, так и сказано
+  await ui.press({ key: 'project-1' })
+  expect(await byAlt(ui, 'Тестовый проект А: скиллы')).toBeUndefined()
+  const empty = await byAlt(ui, 'без папки: скиллы')
+  expect(empty?.alt).toContain('без папки: скиллы этого проекта: нет;')
+  expect(empty?.source).toContain('скиллы не вызывались')
+  expect(empty?.source).not.toContain('из 75')
+  await ui.press({ key: 'project-1' })
+  expect(await byAlt(ui, 'без папки: скиллы')).toBeUndefined()
+  await ui.unmount()
+})
+
+test('проекты: «Показать все» раскрывает остальные, любой можно выбрать; длинный список скиллов', async ($, on) => {
+  let snapshot: unknown = SNAPSHOT
+  projectsSetup(on, SNAPSHOT, {}, () => snapshot)
+  await $.command.run({ command: 'pult', args: '' } as never)
+  const ui = await $.ui.mount({ ...PANE, surface: 'desktop' })
+  expect(await byAlt(ui, 'Тестовый пульт: $')).toBeUndefined()
+
+  await ui.press({ key: 'projects-all' })
+  expect((await byAlt(ui, 'Тестовый пульт: $'))?.alt).toBe('Тестовый пульт: $2,96, 7,0 млн ток., 3 сессии')
+  expect(await byAlt(ui, 'Тестовый проект Г: $')).toBeDefined()
+  // Подробно сборщик отдал два проекта из семи: об остальных строка без кнопки, ниже кнопка свернуть
+  expect((await sources(ui)).map(c => c.alt)).toContain('Ещё 5 проектов: $230')
+  expect(await shown(ui)).toContain('Свернуть список ▴')
+  expect(await shown(ui)).not.toContain('Ещё 7 проектов: $234 | показать все ▾')
+
+  // Проект из раскрытого списка выбирается так же: свои скиллы и счёт
+  await ui.press({ key: 'project-2' })
+  const detail = await byAlt(ui, 'Тестовый пульт: скиллы')
+  expect(detail?.alt).toContain('скиллы этого проекта (2 из 75, 7 вызовов): plugin-authoring 4, bulletproof 3;')
+
+  // Свернули список: проект из него больше не виден
+  await ui.press({ key: 'projects-all' })
+  expect(await byAlt(ui, 'Тестовый пульт: $')).toBeUndefined()
+  expect(await byAlt(ui, 'Тестовый пульт: скиллы')).toBeUndefined()
+  expect(await shown(ui)).toContain('Ещё 7 проектов: $234 | показать все ▾')
+
+  // За 30 дней раскрывать нечего: кнопки нет. Счёта скиллов в снимке нет (сборщик старее): считаем по списку
+  await ui.press({ key: 'period-month' })
+  expect(await ui.find({ key: 'projects-all' })).toBeUndefined()
+  await ui.press({ key: 'project-0' })
+  expect((await byAlt(ui, 'Тестовый проект А: скиллы'))?.source).toContain('>1 скилл | 5 вызовов</text>')
+
+  // В списке не больше 30 скиллов: о не вошедших сказано в конце
+  const all = SNAPSHOT.projects.periods.all
+  const many = { ...all.top[0]!, skills: Array.from({ length: 30 }, (_, i) => [`skill-${i}`, 1]), skillKinds: 32, skillCalls: 40 }
+  snapshot = { ...SNAPSHOT, projects: { ...SNAPSHOT.projects, periods: { ...SNAPSHOT.projects.periods, all: { ...all, top: [many, all.top[1]] } } } }
+  await $.command.run({ command: 'pult', args: '' } as never)
+  await ui.press({ key: 'period-all' })
+  const long = await byAlt(ui, 'Тестовый проект А: скиллы')
+  expect(long?.source).toContain('32 из 75 | 40 вызовов')
+  expect(long?.source).toMatch(/skill-29 1, и ещё 2<\/text>|>и ещё 2<\/text>/)
+  await ui.unmount()
+})
+
+test('проекты: период кнопками, выбор общий для сессий, пустой период', async ($, on) => {
+  const saved = projectsSetup(on, SNAPSHOT)
+  await $.command.run({ command: 'pult', args: '' } as never)
+  const ui = await $.ui.mount({ ...PANE, surface: 'desktop' })
+  expect((await sources(ui)).find(c => c.alt === 'Всё время')?.source).toContain('font-weight:600')
+
+  await ui.press({ key: 'period-month' })
+  expect(saved.period).toBe('month')
+  expect((await byAlt(ui, 'Проекты,'))?.alt).toBe('Проекты, 30 дней: $637, 1 проект, 1,5 млрд ток., с 26 июн | этот ПК')
+  expect((await byAlt(ui, 'Тестовый проект А: $'))?.alt).toContain('21 сессия')
+  // Остатка нет: ни строки «Ещё», ни кнопки «Показать все»
+  expect((await sources(ui)).some(c => c.alt.startsWith('Ещё'))).toBe(false)
+  expect(await ui.find({ key: 'projects-all' })).toBeUndefined()
+
+  await ui.press({ key: 'period-today' })
+  const head = await byAlt(ui, 'Проекты,')
+  expect(head?.alt).toContain('Проекты, сегодня: $0,00')
+  expect(head?.source).toContain('за период расхода нет')
+  expect(await ui.find({ key: 'project-0' })).toBeUndefined()
+  await ui.unmount()
+})
+
+test('проекты: другая сессия берёт выбранный период из хранилища', async ($, on) => {
+  projectsSetup(on, SNAPSHOT, { period: 'month' })
+  await $.command.run({ command: 'pult', args: '' } as never)
+  const ui = await $.ui.mount({ ...PANE, surface: 'desktop' })
+  expect((await byAlt(ui, 'Проекты,'))?.alt).toContain('Проекты, 30 дней')
+  await ui.unmount()
+})
+
+test('проекты: первый подсчёт истории, сбой учёта, сборщик прошлой версии', async ($, on) => {
+  let snapshot: unknown = { ...SNAPSHOT, projects: { ...SNAPSHOT.projects, progress: 0.604 } }
+  projectsSetup(on, SNAPSHOT, {}, () => snapshot)
+  await $.command.run({ command: 'pult', args: '' } as never)
+  const ui = await $.ui.mount({ ...PANE, surface: 'desktop' })
+  const counting = await byAlt(ui, 'Проекты,')
+  expect(counting?.alt).toContain('считаю историю: 60%')
+  expect(counting?.source).toContain('считаю историю: 60%</text>')
+
+  snapshot = { ...SNAPSHOT, projects: { since: null, progress: 0, periods: null, error: 'unable to open database file' } }
+  await $.command.run({ command: 'pult', args: '' } as never)
+  expect((await byAlt(ui, 'учёт недоступен'))?.alt).toBe('учёт недоступен: unable to open database file')
+
+  const { projects: _, ...old } = SNAPSHOT
+  snapshot = old
+  await $.command.run({ command: 'pult', args: '' } as never)
+  expect((await byAlt(ui, 'нет данных о проектах'))).toBeDefined()
+  // Строки сессий без цены рисуются как раньше
+  expect((await byAlt(ui, 'Тестовый кейс'))?.alt).toBe('Тестовый кейс & <клиент>: ждёт вас, 5 мин, контекст 120 тыс.')
+  await ui.unmount()
+})
+
+test('строка сессии: цена всей сессии после контекста, на английском с точкой', async ($, on) => {
+  projectsSetup(on, SNAPSHOT)
+  await $.command.run({ command: 'pult', args: '' } as never)
+  const ui = await $.ui.mount({ ...PANE, surface: 'desktop' })
+  const row = await byAlt(ui, 'Тестовый проект А: работает')
+  expect(row?.alt).toBe('Тестовый проект А: работает, контекст 356 тыс., сессия $64,79 с 28 окт')
+  expect(row?.source).toContain('356K<tspan class="m"> | </tspan><tspan style="fill:#E7C989">$64,79</tspan>')
+  // Шкала контекста короче, чтобы цена не наезжала на правую подпись
+  expect(row?.source).toContain('<rect x="14" y="28" width="80"')
+  expect((await byAlt(ui, 'Тестовый кейс'))?.source).toContain('<rect x="14" y="28" width="104"')
+
+  await ui.press({ key: 'lang-en' })
+  const en = await byAlt(ui, 'Тестовый проект А: running')
+  expect(en?.alt).toBe('Тестовый проект А: running, context 356k, session $64.79 since 28 Oct')
+  expect((await byAlt(ui, 'Projects,'))?.alt).toBe('Projects, all time: $1,935, 9 projects, 4.1B tok., since 26 Jun | this PC')
+  expect((await sources(ui)).map(c => c.alt)).toContain('7 projects more: $234 | show all ▾')
+  await ui.press({ key: 'project-0' })
+  const detail = await byAlt(ui, 'Тестовый проект А: skills')
+  expect(detail?.alt).toContain('skills in this project (4 of 75, 29 calls): bulletproof 13')
+  expect(detail?.source).toContain('>4 of 75 | 29 calls</text>')
+  await ui.press({ key: 'projects-all' })
+  expect((await sources(ui)).map(c => c.alt)).toContain('Collapse the list ▴')
+  expect((await sources(ui)).map(c => c.alt)).toContain('5 projects more: $230')
+  await ui.unmount()
+})
+
+test('старая расстановка блоков: Проекты встают за Сессиями, VS Code раскрывает кнопкой', async ($, on) => {
+  projectsSetup(on, SNAPSHOT, { layout: { order: ['gauges', 'actions', 'forecast', 'week', 'hours', 'sessions', 'spend'], folded: [], closed: [] } })
+  await $.command.run({ command: 'pult', args: '' } as never)
+  const ui = await $.ui.mount({ ...PANE, surface: 'desktop' })
+  const alts = (await charts(ui)).map(c => c.alt)
+  const at = (start: string) => alts.findIndex(a => a.startsWith(start))
+  expect(at('Сессии:')).toBeGreaterThan(-1)
+  expect(at('Проекты,')).toBeGreaterThan(at('Сессии:'))
+  expect(at('Модели')).toBeGreaterThan(at('Проекты,'))
+  await ui.unmount()
+
+  // В VS Code картинок-кнопок нет: под строкой проекта обычная кнопка
+  const code = await $.ui.mount({ ...PANE, surface: 'vscode' })
+  expect(await shown(code)).toContain('Подробнее')
+  await code.press({ key: 'project-0' })
+  expect(await shown(code)).toContain('Свернуть')
+  expect(await byAlt(code, 'Тестовый проект А: скиллы')).toBeDefined()
+  // «Показать все» там обычная кнопка с той же подписью
+  expect(await shown(code)).toContain('Ещё 7 проектов: $234 | показать все ▾')
+  await code.press({ key: 'projects-all' })
+  expect(await shown(code)).toContain('Свернуть список ▴')
+  expect(await byAlt(code, 'Тестовый пульт: $')).toBeDefined()
+  await code.unmount()
 })

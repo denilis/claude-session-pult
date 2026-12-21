@@ -8,7 +8,7 @@
     {
       "name": "session-pult",
       "source": "./",
-      "description": "Session control panel: usage limits, context, forecasts, active sessions and agents in a side pane (EN/RU)"
+      "description": "Session control panel: usage limits, context, forecasts, active sessions, project costs and skills in a side pane (EN/RU)"
     }
   ]
 }

@@ -1,7 +1,7 @@
 {
   "name": "session-pult",
-  "version": "0.13.0",
-  "description": "Session control panel: usage limits, context, forecasts, active sessions and agents in a side pane (EN/RU)",
+  "version": "0.14.0",
+  "description": "Session control panel: usage limits, context, forecasts, active sessions, project costs and skills in a side pane (EN/RU)",
   "author": { "name": "denilis", "url": "https://github.com/denilis" },
   "homepage": "https://github.com/denilis/claude-session-pult",
   "repository": "https://github.com/denilis/claude-session-pult",

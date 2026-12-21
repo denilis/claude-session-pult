@@ -2,7 +2,9 @@
 export type StyleId = 'ivory' | 'gold' | 'violet'
 export type LangId = 'ru' | 'en'
 // Блоки панели: порядок, свёрнутые и закрытые общие для всех сессий
-export type BlockId = 'gauges' | 'actions' | 'forecast' | 'week' | 'sessions' | 'hours' | 'spend'
+export type BlockId = 'gauges' | 'actions' | 'forecast' | 'week' | 'sessions' | 'projects' | 'hours' | 'spend'
+// Период блока «Проекты»: всё время, 30 дней, сегодня
+export type PeriodId = 'all' | 'month' | 'today'
 export type Layout = { order: BlockId[]; folded: BlockId[]; closed: BlockId[] }
 // Цвет строки сессии
 export type RowState = 'attention' | 'running' | 'waiting' | 'stopped'
@@ -30,6 +32,10 @@ export type Row = {
   ctx: number
   agents: number
   units: number
+  // Вся сессия с первого сообщения вместе с агентами: $ по ценам API, токены, начало (мс); null, пока учёт её не дочитал
+  usd: number | null
+  tok: number | null
+  since: number | null
   // Сколько % лимита съест следующий ответ, если кэш остыл или вот-вот остынет
   coldPct: number | null
   coldInMin: number | null
@@ -45,6 +51,43 @@ export type Week = {
   perDay: number | null
   hitAt: number | null
   endPct: number | null
+}
+
+// Проект = папка, где начата сессия. Деньги условные: по ценам API, на подписке так не платится
+export type Project = {
+  // Имя папки; если такое имя есть в двух местах, в скобках папка выше. null у сессий без папки
+  name: string | null
+  path: string | null
+  usd: number
+  tok: number
+  sessions: number
+  // [скилл, вызовов] по убыванию, не больше 30; [модель, $] по убыванию
+  skills: [string, number][]
+  // Разных скиллов и вызовов в проекте за период целиком. В снимке от сборщика старее может не быть
+  skillKinds?: number
+  skillCalls?: number
+  models: [string, number][]
+  // Последние сессии проекта за период: название, $, последний ответ (мс)
+  recent: { title: string; usd: number; at: number }[]
+}
+export type ProjectsPeriod = {
+  usd: number
+  tok: number
+  count: number
+  // Разных скиллов за период во всех проектах
+  skillKinds?: number
+  // Первые шесть по деньгам на виду; more: следующие (до 150) с теми же подробностями, их раскрывает «Показать все»
+  top: Project[]
+  more?: Project[]
+  // Все проекты за первыми шестью: сколько и на какие деньги
+  rest: { count: number; usd: number }
+}
+// Учёт за всё время в ~/.claude/cache/session-pult-ledger.sqlite. progress < 1, пока первый подсчёт истории не закончен
+export type Projects = {
+  since: number | null
+  progress: number
+  periods: Record<PeriodId, ProjectsPeriod> | null
+  error?: string
 }
 
 // Сводка по всем сессиям; ед. = токены с поправкой на цену, cal = ед. на 1% лимита из limitKind
@@ -72,6 +115,8 @@ export type Snapshot = {
   appInFront: boolean
   sessions: Row[]
   top: { title: string; pct: number }[]
+  // Нет у сборщика старой версии
+  projects?: Projects | null
 }
 
 // Лимиты и контекст этой сессии, как их отдаёт $.session.usage(). Окна лимитов берутся самые свежие
@@ -105,6 +150,10 @@ declare module 'claude-code' {
       net: Shaped<Net | null>
       layout: Shaped<Layout>
       arranging: Shaped<boolean>
+      // Период блока «Проекты», общий для сессий; раскрытый проект (путь папки) и весь список у каждой панели свои
+      period: Shaped<PeriodId>
+      openProject: Shaped<string | null>
+      allProjects: Shaped<boolean>
     }
   }
 }

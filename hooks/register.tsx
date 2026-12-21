@@ -1,7 +1,7 @@
 import { atom, read, update } from 'claude-code'
 import type { EngineInterface, Register, Timer } from 'claude-code'
 
-import type { BlockId, LangId, Layout, Limits, Net, Rates, Row, RowState, Snapshot, StyleId } from '../types'
+import type { BlockId, LangId, Layout, Limits, Net, PeriodId, Project, Projects, ProjectsPeriod, Rates, Row, RowState, Snapshot, StyleId } from '../types'
 
 const PANE = 'session-pult'
 // Язык панели: обе подписи стоят прямо в месте вывода, чтобы не расходились
@@ -23,7 +23,7 @@ const noPython = () =>
   )
 
 // Сменить тег, если поменялись поля: старое значение из прошлой версии будет отклонено
-const snap = atom({ plugin: 'session-pult', key: 'snap' } as const, null, { shape: 'snap-6' })
+const snap = atom({ plugin: 'session-pult', key: 'snap' } as const, null, { shape: 'snap-7' })
 const limits = atom({ plugin: 'session-pult', key: 'limits' } as const, null, { shape: 'limits-1' })
 const error = atom({ plugin: 'session-pult', key: 'error' } as const, null, { shape: 'error-1' })
 const compacting = atom({ plugin: 'session-pult', key: 'compacting' } as const, false, { shape: 'compacting-1' })
@@ -41,13 +41,24 @@ const BLOCKS: { id: BlockId; label: string; en: string }[] = [
   { id: 'forecast', label: '5 часов', en: '5 hours' },
   { id: 'week', label: 'Неделя', en: 'Week' },
   { id: 'sessions', label: 'Сессии', en: 'Sessions' },
+  { id: 'projects', label: 'Проекты', en: 'Projects' },
   { id: 'hours', label: 'По часам', en: 'By hour' },
   { id: 'spend', label: 'Модели', en: 'Models' },
 ]
 const FIRST_LAYOUT: Layout = { order: BLOCKS.map(b => b.id), folded: [], closed: [] }
-const layout = atom({ plugin: 'session-pult', key: 'layout' } as const, FIRST_LAYOUT, { shape: 'layout-1' })
+// layout-2 с 0.14.0: в сессии, открытой до обновления, старый порядок без «Проектов» отклоняется, и блок появляется
+const layout = atom({ plugin: 'session-pult', key: 'layout' } as const, FIRST_LAYOUT, { shape: 'layout-2' })
 // Режим настройки: над каждым блоком его кнопки
 const arranging = atom({ plugin: 'session-pult', key: 'arranging' } as const, false, { shape: 'arranging-1' })
+// Блок «Проекты»: период общий для сессий (хранилище, ключ period), раскрытый проект и весь список свои у каждой панели
+const PERIODS: { id: PeriodId; label: string; en: string }[] = [
+  { id: 'all', label: 'Всё время', en: 'All time' },
+  { id: 'month', label: '30 дней', en: '30 days' },
+  { id: 'today', label: 'Сегодня', en: 'Today' },
+]
+const period = atom({ plugin: 'session-pult', key: 'period' } as const, 'all', { shape: 'period-1' })
+const openProject = atom({ plugin: 'session-pult', key: 'openProject' } as const, null, { shape: 'open-project-1' })
+const allProjects = atom({ plugin: 'session-pult', key: 'allProjects' } as const, false, { shape: 'all-projects-1' })
 
 // Что кнопки отправляют от имени пользователя. Тексты самодостаточные: не опираются на чужие CLAUDE.md,
 // а агентов и скиллы называют только как необязательные
@@ -302,6 +313,7 @@ const BAND_CHIP: Chip = { w: 108, h: 30, width: '24%' }
 const LOW_CHIP: Chip = { w: 86, h: 26, width: '27%' }
 const TOOL_CHIP: Chip = { w: 36, h: 24, width: '12%' }
 const OPEN_CHIP: Chip = { w: 100, h: 26, width: '31%' }
+const PERIOD_CHIP: Chip = { w: 94, h: 26, width: '31%' }
 
 // Кнопка в широкой панели, в ряду шириной rowW точек: картинка во столько точек, сколько кнопка займёт
 // (не больше most), чтобы подпись не раздувалась вместе с ней. В узкой панели кнопки как задано выше
@@ -321,6 +333,25 @@ const kilo = (n: number) => `${Math.round(n / 1000)}K`
 // Доли недели в тысячи раз мельче долей 5 часов: у мелких больше знаков, иначе вышли бы нули
 const share = (v: number, isWeek: boolean, whole = 1) => num(v, isWeek ? (v < 0.1 ? 2 : v < 10 ? 1 : 0) : whole)
 const bigUnits = (n: number) => (n >= 1_000_000 ? t(`${num(n / 1_000_000)} млн`, `${num(n / 1_000_000)}M`) : thousands(n))
+// Деньги условные, по ценам API: до сотни с центами, дальше целыми с разрядами
+const grouped = (n: number) => String(Math.round(n)).replace(/\B(?=(\d{3})+(?!\d))/g, t(' ', ','))
+const money = (usd: number) => (usd < 100 ? `$${num(usd, 2)}` : `$${grouped(usd)}`)
+const tokens = (n: number) =>
+  n >= 1e9
+    ? t(`${num(n / 1e9)} млрд ток.`, `${num(n / 1e9)}B tok.`)
+    : n >= 1e6
+      ? t(`${num(n / 1e6)} млн ток.`, `${num(n / 1e6)}M tok.`)
+      : t(`${Math.round(n / 1000)} тыс. ток.`, `${Math.round(n / 1000)}k tok.`)
+const plural = (n: number, one: string, few: string, many: string) => {
+  const tail = n % 100
+  const last = n % 10
+  return tail > 10 && tail < 20 ? many : last === 1 ? one : last >= 2 && last <= 4 ? few : many
+}
+const sessionsCount = (n: number) => t(`${n} ${plural(n, 'сессия', 'сессии', 'сессий')}`, `${n} session${n === 1 ? '' : 's'}`)
+const projectsCount = (n: number) => t(`${n} ${plural(n, 'проект', 'проекта', 'проектов')}`, `${n} project${n === 1 ? '' : 's'}`)
+const callsCount = (n: number) => t(`${n} ${plural(n, 'вызов', 'вызова', 'вызовов')}`, `${n} call${n === 1 ? '' : 's'}`)
+const skillList = (skills: [string, number][]) => skills.map(([name, n]) => `${name} ${n}`).join(', ')
+const modelName = (m: string) => m.replace(/-(\d+)-(\d+)$/, ' $1.$2').replace(/-(\d+)$/, ' $1')
 // Недельный лимит пришёл, а 5-часового нет: на тарифе его сняли (Ultra после проверки)
 const noFive = (lim: Limits | null) =>
   !!lim && !lim.rateLimits.some(r => r.kind === 'five_hour') && lim.rateLimits.some(r => r.kind === 'seven_day')
@@ -373,10 +404,14 @@ function clock(ms: number, tz: number) {
   return `${String(d.getUTCHours()).padStart(2, '0')}:${String(d.getUTCMinutes()).padStart(2, '0')}`
 }
 
-function dayClock(ms: number, tz: number) {
+function dayDate(ms: number, tz: number) {
   const d = new Date(ms + tz * 60_000)
   const months = t('янв фев мар апр мая июн июл авг сен окт ноя дек', 'Jan Feb Mar Apr May Jun Jul Aug Sep Oct Nov Dec').split(' ')
-  return `${d.getUTCDate()} ${months[d.getUTCMonth()]} ${clock(ms, tz)}`
+  return `${d.getUTCDate()} ${months[d.getUTCMonth()]}`
+}
+
+function dayClock(ms: number, tz: number) {
+  return `${dayDate(ms, tz)} ${clock(ms, tz)}`
 }
 
 // Круговая шкала: кольцо и число; в оформлениях с металлом ещё насечки снаружи и жирный акцент внутри числа
@@ -554,12 +589,14 @@ function sessionsHeadSvg(s: Snapshot) {
 }
 
 // Строка сессии. Статус показывает цвет строки, справа прямоугольник со знаком Enter; без ссылки статус подписан
-function sessionRowSvg(r: Row, isWeek = false) {
+function sessionRowSvg(r: Row, isWeek = false, tz = 180) {
   const rowW = C.flat ? W : OUT_W
   const h = 44
   const color = C.status[stateOf(r)]
   const label = statusLabel(r.status)
-  const barW = r.link ? 104 : 160
+  // Цена всей сессии встаёт после контекста, шкала контекста ради неё короче, а в колонке уже 320 точек ещё короче
+  const usd = typeof r.usd === 'number' ? r.usd : null
+  const barW = (r.link ? 104 : 160) - (usd !== null ? (r.link ? 24 : 40) + Math.min(40, Math.max(0, BASE_W - rowW)) : 0)
   const keyX = rowW - 42
   const barH = C.flat ? 8 : 5
   const fill = (clamp(r.ctx, 0, 1_000_000) / 1_000_000) * barW
@@ -588,8 +625,12 @@ function sessionRowSvg(r: Row, isWeek = false) {
     : `<rect x=".5" y=".5" width="${rowW - 1}" height="${h - 1}" rx="10" fill="url(#card)"/>` +
       `<rect x=".5" y=".5" width="${rowW - 1}" height="${h - 1}" rx="10" fill="${color}" fill-opacity=".09" stroke="${color}" stroke-opacity=".6"/>` +
       `<rect x="0" y="8" width="4" height="${h - 16}" rx="2" fill="${color}"/>`
+  const bill =
+    usd !== null
+      ? t(`сессия ${money(usd)}`, `session ${money(usd)}`) + (r.since ? t(` с ${dayDate(r.since, tz)}`, ` since ${dayDate(r.since, tz)}`) : '')
+      : ''
   const body =
-    `<title>${esc(r.title)} · ${esc(r.project)} · ${label} ${since} · ${t('контекст', 'context')} ${thousands(r.ctx)}</title>` +
+    `<title>${esc(r.title)} · ${esc(r.project)} · ${label} ${since} · ${t('контекст', 'context')} ${thousands(r.ctx)}${bill ? ` · ${bill}` : ''}</title>` +
     back +
     // В широкой строке название длиннее: примерно знак на 7 точек
     `<text x="14" y="18" class="n">${cut(r.title, (!r.link ? 27 : C.flat ? 33 : 38) + Math.max(0, Math.floor((rowW - BASE_W) / 7)))}</text>` +
@@ -597,7 +638,9 @@ function sessionRowSvg(r: Row, isWeek = false) {
     `<rect x="14" y="28" width="${barW}" height="${barH}" rx="${barH / 2}" class="trf"/>` +
     (fill > 0 ? `<rect x="14" y="28" width="${Math.max(4, fill).toFixed(1)}" height="${barH}" rx="${barH / 2}" fill="${isHeavy ? C.alarm : C.flat ? C.ctx : 'url(#fillh)'}"/>` : '') +
     `<line x1="${heavyX.toFixed(1)}" y1="26" x2="${heavyX.toFixed(1)}" y2="${28 + barH + 2}" stroke="${C.alarm}" stroke-opacity=".6"/>` +
-    `<text x="${14 + barW + 6}" y="36" class="m" style="fill:${ctxColor}">${kilo(r.ctx)}</text>` +
+    `<text x="${14 + barW + 6}" y="36" class="m" style="fill:${ctxColor}">${kilo(r.ctx)}` +
+    (usd !== null ? `<tspan class="m"> | </tspan><tspan style="fill:${C.flat ? C.ctx : C.hi}">${money(usd)}</tspan>` : '') +
+    '</text>' +
     (tail ? `<text x="${r.link ? keyX - 8 : rowW - 8}" y="36" text-anchor="end" class="m"${tailColor ? ` style="fill:${tailColor}"` : ''}>${tail}</text>` : '')
   const coldAlt =
     r.coldInMin !== null
@@ -605,7 +648,7 @@ function sessionRowSvg(r: Row, isWeek = false) {
         ? t(`, кэш остынет через ${r.coldInMin} мин, потом ответ обойдётся в ${share(r.coldPct ?? 0, true)}% недельного лимита`, `, cache cools in ${r.coldInMin} min, then a reply costs ${share(r.coldPct ?? 0, true)}% of the weekly limit`)
         : t(`, кэш остынет через ${r.coldInMin} мин, потом ответ обойдётся в ${num(r.coldPct ?? 0)}% лимита`, `, cache cools in ${r.coldInMin} min, then a reply costs ${num(r.coldPct ?? 0)}% of the limit`)
       : ''
-  const alt = `${r.title}: ${label}${since ? `, ${since}` : ''}, ${t('контекст', 'context')} ${thousands(r.ctx)}${coldAlt}`
+  const alt = `${r.title}: ${label}${since ? `, ${since}` : ''}, ${t('контекст', 'context')} ${thousands(r.ctx)}${bill ? `, ${bill}` : ''}${coldAlt}`
   return { source: doc(rowW, h, body), alt }
 }
 
@@ -768,6 +811,176 @@ function spendSvg(s: Snapshot) {
     legend +
     leaders
   return { source: svg(58 + s.top.length * 20, body), alt: `${t('Модели', 'Models')}: ${models.map(([m, u]) => `${m} ${Math.round((u / total) * 100)}%`).join(', ')}` }
+}
+
+// Блок «Проекты». Деньги условные: прайс API Anthropic, подписка так не платит. Считает только этот компьютер
+const periodLabel = (id: PeriodId) => {
+  const p = PERIODS.find(x => x.id === id) ?? PERIODS[0]!
+  return t(p.label, p.en)
+}
+// Сколько знаков влезает в ширину w: примерно знак на 6,3 точки мелким шрифтом
+const fits = (w: number, px = 6.3) => Math.max(8, Math.floor(w / px))
+// Длинный путь режем с начала: важен конец, имя папки
+const tailCut = (s: string, n: number) => esc(s.length > n ? `…${s.slice(s.length - n + 1)}` : s)
+const projectName = (p: Project) => p.name ?? t('без папки', 'no folder')
+
+function projectsHeadSvg(p: Projects | null | undefined, id: PeriodId, tz: number) {
+  const head = `<text x="0" y="12" class="h">${cap(t('Проекты', 'Projects'))}</text>`
+  const view = p?.periods?.[id]
+  if (!p || p.error || !view) {
+    const why = p?.error ? t(`учёт недоступен: ${p.error}`, `ledger unavailable: ${p.error}`) : t('нет данных о проектах', 'no project data')
+    return { source: svg(34, `${head}<text x="0" y="31" class="m">${cut(why, fits(W))}</text>`), alt: why }
+  }
+  const counting = p.progress < 1
+  const note = counting
+    ? t(`считаю историю: ${Math.floor(p.progress * 100)}%`, `counting history: ${Math.floor(p.progress * 100)}%`)
+    : p.since
+      ? t(`с ${dayDate(p.since, tz)} | этот ПК`, `since ${dayDate(p.since, tz)} | this PC`)
+      : t('этот ПК', 'this PC')
+  const right = view.count ? `${projectsCount(view.count)} | ${tokens(view.tok)}` : t('за период расхода нет', 'no spend in this period')
+  const body =
+    head +
+    `<text x="${W}" y="12" text-anchor="end" class="m"${counting ? ` style="fill:${C.warn}"` : ''}>${note}</text>` +
+    `<text x="0" y="42" class="b">${money(view.usd)}</text>` +
+    `<text x="${W}" y="41" text-anchor="end" class="m">${right}</text>`
+  const alt = t(
+    `Проекты, ${periodLabel(id).toLowerCase()}: ${money(view.usd)}, ${projectsCount(view.count)}, ${tokens(view.tok)}, ${note}`,
+    `Projects, ${periodLabel(id).toLowerCase()}: ${money(view.usd)}, ${projectsCount(view.count)}, ${tokens(view.tok)}, ${note}`,
+  )
+  return { source: svg(50, body), alt }
+}
+
+// Строка проекта: имя и деньги, полоса доли от самого дорогого, токены и сессии. Нажатие раскрывает проект,
+// и только там видны его скиллы: в строках они выглядели как общий список
+const PROJECT_ROW_H = 54
+function projectRowSvg(p: Project, most: number, isOpen: boolean) {
+  const rowW = C.flat ? W : OUT_W
+  const h = PROJECT_ROW_H
+  const name = projectName(p)
+  const price = money(p.usd)
+  const accent = C.flat ? C.ctx : C.mid
+  const back = C.flat
+    ? `<rect x="0" y="0" width="${rowW}" height="${h}" rx="7" fill="${accent}" fill-opacity="${isOpen ? '.16' : '.06'}"/>`
+    : `<rect x=".5" y=".5" width="${rowW - 1}" height="${h - 1}" rx="10" fill="url(#card)" stroke="${isOpen ? accent : C.line}"${isOpen ? ' stroke-opacity=".8"' : ''}/>`
+  const barW = rowW - 28
+  const share = most > 0 ? clamp(p.usd / most, 0, 1) : 0
+  // Стрелка: вниз у свёрнутой строки, вверх у раскрытой
+  const chevron = isOpen ? `M${rowW - 20} 45l5-5 5 5` : `M${rowW - 20} 40l5 5 5-5`
+  const body =
+    `<title>${esc(p.path ?? name)}</title>` +
+    back +
+    `<text x="14" y="19" class="n">${cut(name, fits(rowW - 28 - price.length * 8, 7.2))}</text>` +
+    `<text x="${rowW - 14}" y="19" text-anchor="end" class="t" style="fill:${C.flat ? C.ctx : C.hi};font-weight:600">${price}</text>` +
+    `<rect x="14" y="26" width="${barW}" height="4" rx="2" class="trf"/>` +
+    (share > 0 ? `<rect x="14" y="26" width="${Math.max(3, share * barW).toFixed(1)}" height="4" rx="2" fill="${C.flat ? C.ctx : 'url(#fillh)'}"/>` : '') +
+    `<text x="14" y="45" class="m">${tokens(p.tok)} | ${sessionsCount(p.sessions)}</text>` +
+    `<path d="${chevron}" fill="none" stroke="${C.muted}" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/>`
+  return { source: doc(rowW, h, body), alt: `${name}: ${price}, ${tokens(p.tok)}, ${sessionsCount(p.sessions)}` }
+}
+
+// Текст, разложенный по строкам ширины w: части не рвутся
+function wrap(parts: string[], w: number, px = 5.9) {
+  const most = fits(w, px)
+  const lines: string[] = []
+  let line = ''
+  for (const part of parts) {
+    const next = line ? `${line}, ${part}` : part
+    if (next.length > most && line) {
+      lines.push(`${line},`)
+      line = part
+    } else {
+      line = next
+    }
+  }
+  if (line) lines.push(line)
+  return lines
+}
+
+// Раскрытый проект: его скиллы, деньги по моделям, последние сессии, путь папки.
+// allKinds: разных скиллов за период во всех проектах, чтобы было видно, что список у проекта свой
+function projectDetailSvg(p: Project, tz: number, allKinds?: number) {
+  const kinds = p.skillKinds ?? p.skills.length
+  const calls = p.skillCalls ?? p.skills.reduce((sum, [, n]) => sum + n, 0)
+  const share = allKinds
+    ? t(`${kinds} из ${allKinds}`, `${kinds} of ${allKinds}`)
+    : t(`${kinds} ${plural(kinds, 'скилл', 'скилла', 'скиллов')}`, `${kinds} skill${kinds === 1 ? '' : 's'}`)
+  const count = kinds ? `${share} | ${callsCount(calls)}` : ''
+  // В списке не больше 30 скиллов: о не вошедших сказано в конце
+  const parts = p.skills.map(([name, n]) => `${name} ${n}`)
+  const left = kinds - p.skills.length
+  if (p.skills.length && left > 0) parts.push(t(`и ещё ${left}`, `and ${left} more`))
+  const skillLines = parts.length ? wrap(parts, W) : [t('скиллы не вызывались', 'no skills called')]
+  const total = p.models.reduce((sum, [, usd]) => sum + usd, 0) || 1
+  const colorOf = (m: string) => C.models.find(([k]) => m.includes(k))?.[1] ?? C.muted
+  const modelLines = wrap(p.models.map(([m, usd]) => `${modelName(m)} ${money(usd)}`), W)
+  let y = 12
+  let body =
+    `<text x="0" y="${y}" class="h">${cap(t('Скиллы этого проекта', 'Skills in this project'))}</text>` +
+    (count ? `<text x="${W}" y="${y}" text-anchor="end" class="m">${count}</text>` : '')
+  for (const line of skillLines) {
+    y += 16
+    body += `<text x="0" y="${y}" class="l">${esc(line)}</text>`
+  }
+  y += 26
+  body += `<text x="0" y="${y}" class="h">${cap(t('Модели', 'Models'))}</text>`
+  if (p.models.length) {
+    y += 9
+    let x = 0
+    let stack = ''
+    for (const [m, usd] of p.models) {
+      const w = (usd / total) * W
+      if (w >= 0.5) stack += `<rect x="${x.toFixed(1)}" y="${y}" width="${w.toFixed(1)}" height="6" fill="${colorOf(m)}"/>`
+      x += w
+    }
+    body += `<clipPath id="pm"><rect x="0" y="${y}" width="${W}" height="6" rx="3"/></clipPath><g clip-path="url(#pm)"><rect x="0" y="${y}" width="${W}" height="6" class="trf"/>${stack}</g>`
+    y += 6
+  }
+  for (const line of p.models.length ? modelLines : [t('без цены', 'not priced')]) {
+    y += 16
+    body += `<text x="0" y="${y}" class="m">${esc(line)}</text>`
+  }
+  y += 26
+  body += `<text x="0" y="${y}" class="h">${cap(t('Последние сессии', 'Recent sessions'))}</text>`
+  for (const r of p.recent) {
+    y += 17
+    const right = `${dayDate(r.at, tz)} | ${money(r.usd)}`
+    body +=
+      `<text x="0" y="${y}" class="l">${cut(r.title, fits(W - right.length * 6.4 - 10))}</text>` +
+      `<text x="${W}" y="${y}" text-anchor="end" class="m">${right}</text>`
+  }
+  if (p.path) {
+    y += 22
+    body += `<text x="0" y="${y}" class="m">${tailCut(p.path, fits(W, 6.1))}</text>`
+  }
+  const models = p.models.map(([m, usd]) => `${modelName(m)} ${money(usd)}`).join(', ')
+  const recent = p.recent.map(r => `${r.title} ${money(r.usd)}`).join(', ')
+  const alt = t(
+    `${projectName(p)}: скиллы этого проекта${count ? ` (${share}, ${callsCount(calls)})` : ''}: ${p.skills.length ? skillList(p.skills) : 'нет'}; модели ${models || 'нет'}; последние сессии ${recent}`,
+    `${projectName(p)}: skills in this project${count ? ` (${share}, ${callsCount(calls)})` : ''}: ${p.skills.length ? skillList(p.skills) : 'none'}; models ${models || 'none'}; recent sessions ${recent}`,
+  )
+  return { source: svg(y + 4, body), alt, h: y + 4 + PAD_Y * 2 }
+}
+
+// Под строками: сколько проектов не показано и на какие деньги. Подпись кнопки, которая их раскрывает,
+// и строка без кнопки, когда подробностей нет (сборщик старее) или проектов больше, чем он отдаёт
+const projectsMoreText = (rest: { count: number; usd: number }) =>
+  t(`Ещё ${projectsCount(rest.count)}: ${money(rest.usd)}`, `${projectsCount(rest.count)} more: ${money(rest.usd)}`)
+function projectsRestSvg(rest: { count: number; usd: number }) {
+  const text = projectsMoreText(rest)
+  const rowW = C.flat ? W : OUT_W
+  return { source: doc(rowW, 22, `<text x="14" y="15" class="m">${esc(text)}</text>`), alt: text }
+}
+// Строки блока «Проекты»: первые шесть или весь список. Раскрыть можно, когда сборщик отдал подробности остальных;
+// hidden: сколько проектов осталось за показанными строками
+function projectsList(shown: ProjectsPeriod | undefined, isAll: boolean) {
+  const top = shown?.top ?? []
+  const more = shown?.more ?? []
+  const rest = shown?.rest ?? { count: 0, usd: 0 }
+  const isOpen = isAll && more.length > 0
+  const hidden = isOpen
+    ? { count: Math.max(0, rest.count - more.length), usd: Math.max(0, rest.usd - more.reduce((sum, x) => sum + x.usd, 0)) }
+    : rest
+  return { rows: isOpen ? [...top, ...more] : top, canExpand: more.length > 0, isOpen, rest, hidden }
 }
 
 // Квадрат рядом с кнопками: скорость загрузки на круговой шкале.
@@ -939,6 +1152,13 @@ async function loadPrefs($: EngineInterface) {
   }
   const savedLayout = (await $.store.get('layout').catch(() => undefined)) as Layout | undefined
   if (savedLayout) await update($, layout, () => cleanLayout(savedLayout))
+  const savedPeriod = (await $.store.get('period').catch(() => undefined)) as PeriodId | undefined
+  if (savedPeriod && PERIODS.some(p => p.id === savedPeriod)) await update($, period, () => savedPeriod)
+}
+
+async function choosePeriod($: EngineInterface, id: PeriodId) {
+  await update($, period, () => id)
+  await $.store.set('period', id).catch(() => undefined)
 }
 
 async function refresh($: EngineInterface, force = false) {
@@ -1055,13 +1275,20 @@ async function chooseLang($: EngineInterface, id: LangId) {
   void $.ui.open({ id: PANE, title: title() })
 }
 
-// Сохранённое могло остаться от другой версии: неизвестное отбрасываем, новые блоки ставим в конец
+// Сохранённое могло остаться от другой версии: неизвестное отбрасываем, новый блок ставим за тем, за кем он
+// стоит в исходном порядке (Проекты за Сессиями), а если того нет, в конец
 function cleanLayout(l: Layout): Layout {
   const known = FIRST_LAYOUT.order
   const kept = (ids: BlockId[]) => ids.filter(id => known.includes(id))
   const order = kept(l.order)
+  known.forEach((id, i) => {
+    if (order.includes(id)) return
+    const before = i > 0 ? order.indexOf(known[i - 1]!) : -1
+    if (before < 0) order.push(id)
+    else order.splice(before + 1, 0, id)
+  })
 
-  return { order: [...order, ...known.filter(id => !order.includes(id))], folded: kept(l.folded), closed: kept(l.closed) }
+  return { order, folded: kept(l.folded), closed: kept(l.closed) }
 }
 
 const toggled = (ids: BlockId[], id: BlockId) => (ids.includes(id) ? ids.filter(b => b !== id) : [...ids, id])
@@ -1302,6 +1529,9 @@ export const register: Register = on => {
     const netNow = await read($, net)
     const view = await read($, layout)
     const isArranging = await read($, arranging)
+    const per = await read($, period)
+    const opened = await read($, openProject)
+    const isAllProjects = await read($, allProjects)
     // После этой строки чтений нет: всё, что ниже, рисуется синхронно в выбранном оформлении
     LANG = await read($, lang)
     useLook(await read($, style))
@@ -1343,7 +1573,7 @@ export const register: Register = on => {
       return (
         <Box key={r.id} flexDirection="column" gap="xs">
           <Box position="relative" flexDirection="column" overflow="hidden">
-            {draw(sessionRowSvg(r, perWeek(s)))}
+            {draw(sessionRowSvg(r, perWeek(s), tz))}
             {/* Нажимается вся строка: она выше кнопки, поэтому кнопок две, одна под другой */}
             {open && isDrawn && hit(`open-${r.id}`, open, 2)}
           </Box>
@@ -1439,6 +1669,51 @@ export const register: Register = on => {
         </Box>
       )
     }
+    // Проекты: период кнопками, сводка, строки проектов; нажатие на строку раскрывает проект, повторное сворачивает.
+    // Под строками кнопка «Показать все»: раскрывает остальные проекты, чтобы выбрать любой
+    const projectsBlock = (bw: number, sn: Snapshot) => {
+      const p = sn.projects
+      const shown = p?.periods?.[per]
+      const list = projectsList(shown, isAllProjects)
+      const most = list.rows.reduce((m, x) => Math.max(m, x.usd), 0)
+      const chip = size(PERIOD_CHIP, bw, 120)
+      const wide = { w: C.flat ? W : OUT_W, h: 26, width: '100%' }
+      const allText = list.isOpen
+        ? t('Свернуть список ▴', 'Collapse the list ▴')
+        : `${projectsMoreText(list.rest)} | ${t('показать все', 'show all')} ▾`
+
+      return (
+        <Box flexDirection="column" gap="xs">
+          <Box flexDirection="row" justifyContent="space-between" {...rowFit}>
+            {PERIODS.map(x => btn(`period-${x.id}`, t(x.label, x.en), x.id === per, chip, () => void choosePeriod($, x.id)))}
+          </Box>
+          {draw(projectsHeadSvg(p, per, tz))}
+          {list.rows.map((pr, i) => {
+            const key = pr.path ?? ''
+            const isOpen = opened === key
+            const toggle = () => void update($, openProject, was => (was === key ? null : key))
+
+            return (
+              <Box key={`project-row-${i}`} flexDirection="column" gap="xs">
+                <Box position="relative" flexDirection="column" overflow="hidden">
+                  {draw(projectRowSvg(pr, most, isOpen))}
+                  {isDrawn && hit(`project-${i}`, toggle, 3)}
+                </Box>
+                {!isDrawn && (
+                  <Button key={`project-${i}`} {...pick(isOpen)} onPress={toggle}>
+                    {isOpen ? t('Свернуть', 'Collapse') : t('Подробнее', 'Details')}
+                  </Button>
+                )}
+                {isOpen && draw(projectDetailSvg(pr, tz, shown?.skillKinds))}
+              </Box>
+            )
+          })}
+          {/* Без кнопки строка остатка: сборщик старее или проектов больше, чем он отдаёт подробно */}
+          {(list.isOpen || !list.canExpand) && list.hidden.count > 0 && draw(projectsRestSvg(list.hidden))}
+          {list.canExpand && btn('projects-all', allText, false, wide, () => void update($, allProjects, isOn => !isOn))}
+        </Box>
+      )
+    }
     const content = (id: BlockId, bw: number) => {
       if (id === 'gauges') return draw(gaugesSvg(lim, s, tz, netInBand, netNow))
       if (id === 'forecast') return draw(forecastSvg(s, lim, now, tz))
@@ -1447,6 +1722,7 @@ export const register: Register = on => {
       if (id === 'week') return draw(weekSvg(s, lim, now, tz))
       if (id === 'hours') return draw(hoursSvg(s, now, tz))
       if (id === 'spend') return draw(spendSvg(s))
+      if (id === 'projects') return projectsBlock(bw, s)
 
       return (
         <Box flexDirection="column" gap="xs">
@@ -1508,6 +1784,16 @@ export const register: Register = on => {
       if (id === 'week') return head + (s.week ? 134 : 54)
       if (id === 'hours') return head + 120
       if (id === 'spend') return head + 78 + s.top.length * 20
+      if (id === 'projects') {
+        const shown = s.projects?.periods?.[per]
+        const list = projectsList(shown, isAllProjects)
+        const openRow = list.rows.find(x => (x.path ?? '') === opened)
+        const restLine = (list.isOpen || !list.canExpand) && list.hidden.count > 0 ? 26 : 0
+        return (
+          head + 30 + 74 + list.rows.length * (PROJECT_ROW_H + 4) +
+          (openRow ? projectDetailSvg(openRow, tz, shown?.skillKinds).h + 4 : 0) + restLine + (list.canExpand ? 30 : 0)
+        )
+      }
 
       return head + 58 + s.sessions.reduce((sum, r) => sum + 50 + (r.note ? 20 : 0), 0)
     }
