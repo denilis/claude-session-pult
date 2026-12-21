@@ -39,7 +39,7 @@ You can rearrange the blocks. Press the four-squares icon in the top right corne
 Three rings show the 5-hour limit, the weekly limit and this session's context. The limit figures come from the latest model reply in any of your sessions, so a session that has been idle for hours doesn't show stale numbers. Below the rings:
 
 - **Compact** shrinks the context into a summary that keeps the goal, the decisions and the file paths.
-- **Status, Report, Check** are one-click prompts to Claude: what has been done, a wrap-up of the task, a check of the result before you send it anywhere.
+- **Status, Skills, Check** are one-click prompts to Claude: what has been done, which skills, agents and MCP servers fit the current task (Claude shows a list and enables the chosen ones only after you agree), a check of the result before you send it anywhere.
 
 Next to the buttons, a small gauge shows your download speed. One measurement serves all sessions: it runs every 30 minutes and when you press Refresh, and uses up to 12 MB.
 
@@ -105,7 +105,7 @@ The panel counts only the logs on this computer. The first count of the whole hi
 
 Everything is computed on your computer: the panel reads session logs in `~/.claude/projects` and the app's session files, and sends nothing anywhere. The only network access is the speed test, which downloads a test file from Cloudflare. It runs Python (session list, charts, speed test), PowerShell (Windows notifications and the system language), rundll32 (opening sessions) and, on macOS, `defaults` (the system language). It keeps a small cache in `~/.claude/cache/session-pult.json` and the per-project cost and skill ledger in `~/.claude/cache/session-pult-ledger.sqlite` (about 20 MB for 12 GB of logs). Delete the ledger and the panel rebuilds it from the logs still on disk.
 
-The panel spends tokens only when you ask it to: the Compact, Status, Report and Check buttons and `/new-sheet`.
+The panel spends tokens only when you ask it to: the Compact, Status, Skills and Check buttons and `/new-sheet`.
 
 ## Session Pult and claude-monitor
 

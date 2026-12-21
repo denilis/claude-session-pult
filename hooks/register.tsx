@@ -70,11 +70,14 @@ const asks = () => ({
     'Session status, briefly, in four blocks: done (with results), failed and why, ' +
       'in progress, remaining (with a time estimate). Do not start anything new.',
   ),
-  report: t(
-    'Итоговый отчёт по последней задаче в 4 пунктах: задача; решена ли, с цифрами и фактами; ' +
-      'почему решение оптимально и какую альтернативу отвергли; как было и как стало.',
-    'Final report on the last task in 4 points: the task; whether it is solved, with figures and facts; ' +
-      'why the solution is optimal and which alternative was rejected; before and after.',
+  skills: t(
+    'Подбери скиллы под текущую задачу и проект. Если есть скилл skill-scout, используй его. ' +
+      'Иначе перебери установленные скиллы, агентов и MCP, покажи нумерованным списком, какие советуешь ' +
+      'и какие здесь не нужны, с причиной одной фразой, и подключи выбранные только после моего согласия.',
+    'Pick skills for the current task and project. If a skill-scout skill exists, use it. ' +
+      'Otherwise go through the installed skills, agents and MCP servers and show a numbered list of the ones ' +
+      'you recommend and the ones that are not needed here, with a one-sentence reason each, ' +
+      'and enable the chosen ones only after I agree.',
   ),
   check: t(
     'Проверь последний результат перед отправкой: цифры против источников, арифметику, логику выводов, ' +
@@ -1626,7 +1629,7 @@ export const register: Register = on => {
         () => void compactNow($),
       ),
       btn('status', t('Статус', 'Status'), false, chip, () => void ask($, asks().status)),
-      btn('report', t('Итог', 'Report'), false, chip, () => void ask($, asks().report)),
+      btn('skills', t('Скиллы', 'Skills'), false, chip, () => void ask($, asks().skills)),
       btn('check', t('Проверка', 'Check'), false, chip, () => void ask($, asks().check)),
     ]
     const actions = (bw: number) => {
@@ -1648,7 +1651,7 @@ export const register: Register = on => {
           </Box>
         )
       }
-      const [compact, status, report, check] = actionButtons(size(ACT_CHIP, Math.round(bw * 0.71), 220))
+      const [compact, status, skills, check] = actionButtons(size(ACT_CHIP, Math.round(bw * 0.71), 220))
 
       return (
         // Две пары кнопок, справа скорость
@@ -1659,7 +1662,7 @@ export const register: Register = on => {
               {status}
             </Box>
             <Box flexDirection="row" justifyContent="space-between" {...rowFit}>
-              {report}
+              {skills}
               {check}
             </Box>
           </Box>

@@ -720,7 +720,7 @@ test('прогноз недели: нет данных, темп ещё не я�
   ])
 })
 
-test('кнопки Статус, Итог, Проверка и Новый лист отправляют промпты от имени пользователя', async ($, on) => {
+test('кнопки Статус, Скиллы, Проверка и Новый лист отправляют промпты от имени пользователя', async ($, on) => {
   mock.clock(on, { now: NOW })
   mock.env(on, { LANG: 'ru_RU.UTF-8' })
   const sent: { text: string; asUser?: boolean }[] = []
@@ -734,11 +734,13 @@ test('кнопки Статус, Итог, Проверка и Новый лис
     sent.length = 0
     const ui = await $.ui.mount({ ...PANE, surface })
     await ui.press({ key: 'status' })
-    await ui.press({ key: 'report' })
+    expect(await ui.find({ key: 'report' })).toBeUndefined()
+    expect(await ui.find({ key: 'skills' })).toBeDefined()
+    await ui.press({ key: 'skills' })
     await ui.press({ key: 'check' })
     expect(sent.map(p => p.text)).toEqual([
       expect.stringContaining('четырьмя блоками'),
-      expect.stringContaining('Итоговый отчёт по последней задаче в 4 пунктах'),
+      expect.stringContaining('Подбери скиллы под текущую задачу и проект'),
       expect.stringContaining('цифры против источников'),
     ])
     expect(sent.every(p => p.asUser === true)).toBe(true)
@@ -898,7 +900,7 @@ test('широкая панель: две колонки, Интернет в п
   expect(all.some(c => c.source.includes(SQUARE))).toBe(false)
   // Четыре кнопки в ряд; картинка шириной с саму кнопку, поэтому подпись не раздувается
   const chipOf = (alt: string) => all.find(c => c.alt === alt)?.source ?? ''
-  for (const alt of ['Сжать · 356K', 'Статус', 'Итог', 'Проверка']) expect(chipOf(alt)).toContain('viewBox="0 0 159 30"')
+  for (const alt of ['Сжать · 356K', 'Статус', 'Скиллы', 'Проверка']) expect(chipOf(alt)).toContain('viewBox="0 0 159 30"')
   expect(chipOf('Золото')).toContain('viewBox="0 0 93 26"')
   expect(chipOf('RU')).toContain('viewBox="0 0 40 26"')
   expect(chipOf('Обновить')).toContain('viewBox="0 0 126 26"')
